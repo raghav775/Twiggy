@@ -1,5 +1,5 @@
 # Render blueprint: one web service plus PostgreSQL. In Render: New > Blueprint, then pick this
-# repository and branch.
+# repository.
 databases:
   - name: twiggy-db
     plan: free
