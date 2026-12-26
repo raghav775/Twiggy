@@ -131,7 +131,10 @@ export function isDecline(text: string): boolean {
 }
 export const mentionsLeaving = (text: string) =>
   /\b(leave|exit|quit|close|end|stop|cancel|get out)\b.{0,30}\bgroup\b/.test(norm(text));
-export const mentionsCancel = (text: string) => /\b(cancel|call off|abort)\b/.test(norm(text));
+const KEEP_ORDER =
+  /\b(?:don'?t|do not|never|not|didn'?t|did not)(?: \w+){0,2} cancel(?: (?:it|that|this|anything|(?:my|the) order))?/;
+export const mentionsCancel = (text: string) =>
+  /\b(cancel|call off|abort)\b/.test(norm(text).replace(new RegExp(KEEP_ORDER.source, 'g'), ' '));
 
 /** Takes a pattern out of the text and hands each match to `use`. */
 function take(state: { t: string }, re: RegExp, use: (m: RegExpMatchArray) => void) {
@@ -161,7 +164,7 @@ const FOOD_WORDS: Record<string, string> = {
 };
 /** What follows "no" or "without" in everyday speech without being a food. */
 const NOT_FOOD = new Set(
-  'problem problems issue issues rush hurry worry worries idea preference preferences limit pressure delay confirmation confirming confirm asking question questions matter doubt way reason restriction restrictions cutlery spoon spoons fork forks tissue tissues contact longer cash plastic'.split(
+  'problem problems issue issues rush hurry worry worries idea preference preferences limit pressure delay confirmation confirming confirm asking question questions matter doubt way reason restriction restrictions cutlery spoon spoons fork forks tissue tissues contact longer cash plastic later earlier past until enough too much many wait waiting long allergy allergies time minute minutes hour hours meat'.split(
     ' ',
   ),
 );
@@ -220,6 +223,11 @@ export function extractLimits(text: string): {
 
   take(
     s,
+    /\b(?:can'?t|cannot|can not|don'?t|do not|never) (?:eat|have|handle|take|tolerate|stand|like|want)(?: (?:any|anything|too|very|much|that|it))* (?:spic[ey]|spicy food|hot food|mirchi?|chill?i(?:es)?|teekha)\b(?: food)?/g,
+    () => (l.maxSpice = 1),
+  );
+  take(
+    s,
     /\b(?:no|without|bina|zero) (?:any )?(?:spic[ey]|mirchi?|chill?i(?:es)?|teekha)\b|\b(?:spicy|teekha|tikha|mirchi?) (?:nahi+n?|mat|na)\b/g,
     () => (l.maxSpice = 1),
   );
@@ -245,9 +253,14 @@ export function extractLimits(text: string): {
   // "allergic to peanuts, paneer curry please" does not turn paneer into an allergy.
   const item = '[a-z]+(?: (?:nuts?|milk|oil|seeds?|products?))?';
   const list = `((?:any |the )?${item}(?:\\s*(?:,|&|/|\\band\\b|\\bor\\b)+\\s*(?:and |or |no |any )?${item}(?=\\s*(?:[,&/.;!]|and\\b|or\\b|please\\b|pls\\b|thanks?\\b|$)))*)`;
+  // "Severe nut allergy" is about nuts.
+  const degree = /^(?:(?:severe|bad|mild|serious|strong|major|terrible|food|any|the|a|an) )+/;
   const strict = (m: RegExpMatchArray) => {
     const named = normalizeAllergens(
-      m[1]!.split(/,|&|\/|\band\b|\bor\b/).filter((x) => !FILLER.has(x.trim().split(' ')[0]!)),
+      m[1]!
+        .split(/,|&|\/|\band\b|\bor\b/)
+        .map((x) => x.trim().replace(degree, ''))
+        .filter((x) => x && !FILLER.has(x.split(' ')[0]!)),
     );
     named.forEach((a) => allergens.add(a));
     if (named.length) lasting.allergens = union(lasting.allergens, named);
@@ -255,7 +268,7 @@ export function extractLimits(text: string): {
   take(
     s,
     new RegExp(
-      `\\b(?:i(?:'m| am) |i have (?:a |an )?|we(?:'re| are) |my \\w+ is )?(?:severely |very |highly )?(?:allergic to|allergy to|allergies ?:?|intolerant to|allergic hoon) ${list}`,
+      `\\b(?:i(?:'m| am) |i have (?:a |an )?|we(?:'re| are) |my \\w+ is )?(?:severely |very |highly )?(?:allergic to|allergy to|allerg(?:ic|y|ies) ?[:=-]+ ?|allergies|intolerant to|allergic hoon) ?${list}`,
       'g',
     ),
     strict,
@@ -265,6 +278,10 @@ export function extractLimits(text: string): {
     /\b(?:i have (?:a |an )?)?(\w+(?: nuts?)?) (?:allergy|intoleran(?:t|ce)|se allergy)\b(?: hai)?/g,
     strict,
   );
+  take(s, /\b(?:(?:i'?m|i am|i have|i'?ve got) (?:a )?)?c(?:o)?eliacs?\b(?: disease)?/g, () => {
+    allergens.add('gluten');
+    lasting.allergens = union(lasting.allergens, ['gluten']);
+  });
   // A food that is not a tracked allergen is kept as well, so it is never dropped in silence.
   const soft = (m: RegExpMatchArray) => {
     for (const part of m[1]!.split(/,|&|\/|;|\band\b|\bor\b/)) {
@@ -274,6 +291,50 @@ export function extractLimits(text: string): {
         for (const w of words(part)) if (!NOT_FOOD.has(w)) avoid.add(FOOD_WORDS[w] ?? w);
     }
   };
+  /** What someone cannot eat is a standing fact about them, however they put it. */
+  const cannot = (m: RegExpMatchArray) => {
+    const found = m[1]!.split(/,|&|\/|\band\b|\bor\b/).flatMap((part) => allergensInText(part));
+    if (found.length) lasting.allergens = union(lasting.allergens, found);
+    soft(m);
+  };
+  const EAT = '(?:eat|have|consume|digest|tolerate|touch|handle|take|drink)';
+  take(
+    s,
+    new RegExp(
+      `\\b(?<!\\byou )(?:(?:i|we|he|she|they|my \\w+|\\w+ (?:friend|wife|husband|son|daughter|kid|mom|mother|dad|father)) )?(?:(?:(?:really|absolutely|just|also) )*(?:can'?t|cannot|can not|could ?n'?t|must ?n'?t|must not|should ?n'?t|should not|don'?t|do not|does ?n'?t|does not|never)(?: ever)? ${EAT}|(?:am |'m |is |are |'re )?(?:not allowed|unable|not able|forbidden) to ${EAT}|(?:react(?:s)? (?:badly|terribly) to|(?:have|has|had) (?:a |an )?(?:(?:bad|severe|allergic) )?reactions? to|(?:get|gets|fall|falls) (?:sick|ill) (?:from|with|after)(?: eating)?|(?:am |'m |is |are )(?:very |highly )?sensitive to|(?:will|'ll|would|could) (?:die|get (?:sick|ill)) if (?:i|we|he|she|they) (?:eat|have)|(?:am |'m |is |are )?avoiding)) ${list}`,
+      'g',
+    ),
+    cannot,
+  );
+  take(
+    s,
+    new RegExp(
+      `\\b([a-z]+(?: nuts?)?(?: (?:and|or) [a-z]+)?) (?:(?:really |always |just )*(?:makes?|made) (?:me|him|her|them|us) (?:very |really |so )?(?:sick|ill|unwell|sneeze|itch|itchy|vomit)|gives? (?:me|him|her|them|us) (?:a |an |bad |terrible )*(?:hives|rash(?:es)?|cramps|reaction|migraines?|stomach ?ache|bloating|trouble)|(?:really )?upsets? (?:my|his|her|their|our) (?:stomach|tummy|gut)|(?:do(?:es)? ?n'?t|do(?:es)? not|never) agrees? with (?:me|him|her|them|us)|(?:is|are) (?:very |really )?(?:dangerous|deadly|poison|a (?:big )?no(?:[- ]?no)?|off limits|bad) for (?:me|him|her|them|us)|(?:can|could|will|would) kill (?:me|him|her|them|us))\\b`,
+      'g',
+    ),
+    cannot,
+  );
+  take(
+    s,
+    new RegExp(
+      `\\b(?:nothing|not anything|none) (?:with|containing|that (?:has|contains|includes)|that'?s got|having) (?:any )?${list}`,
+      'g',
+    ),
+    soft,
+  );
+  take(
+    s,
+    new RegExp(
+      `(?<!\\byou )\\b(?:(?:that |it |which )?(?:do(?:es)? ?n'?t|do(?:es)? not|should ?n'?t|should not|must ?n'?t|must not|can ?n?'?t|won'?t|is ?n'?t|not) (?:have|contain|include|contains|containing|made (?:with|of|from))|hold|leave out|keep out|omit|cut(?: out)?|minus) (?:the |any )?${list}`,
+      'g',
+    ),
+    soft,
+  );
+  take(
+    s,
+    /\b(?:keep|leave) (?:the |any |all )?([a-z]+(?: nuts?)?) out(?: of (?:it|this|that|them|the food))?\b/g,
+    soft,
+  );
   take(
     s,
     /\b([a-z]+) (?:(?:ke )(?:bina|bagair)|mat (?:daal|dal|dalo)(?:na)?|nahi+n? (?:chahiye|khat[aie]|daa?lna|khaa?te))\b/g,
@@ -336,6 +397,7 @@ const FILLER = new Set(
    with would yaar yes yummy you your yourself us under within rupees rs inr budget price priced cost costing minutes mins min hour total each per also another extra evening morning night afternoon time
    make it's lets let's do kindly mood wala wali hoon hu main hum per favourite favorite popular light heavy filling healthy big small large regular arrive arrives arriving reach ready
    dikhao batao bata de do dijiye lao bhej bhejo aaj raat family kids husband wife mom dad colleagues office team thoda thodi sasta sasti saste zyada bahut aur else other different more nd rd double second first last previous again repeat eating having
+   menu stay stays choose pick select entire combined altogether
    send sent ship drop home live update bill reduce increase raise lower course`.split(/\s+/),
 );
 
@@ -368,6 +430,9 @@ const PICK = new RegExp(
     .join('|'),
 );
 const PICK_VALUES = [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 1, 2, 3, 4, 5, -1];
+
+const LEAVES_IT_TO_ME =
+  /^(?:(?:ok(?:ay)?|sure|hmm|i don'?t (?:mind|care)|no preference)[ ,]+)*(?:you (?:choose|pick|decide|select)(?: (?:one|it|something))?(?: for me)?|(?:just |please )?(?:choose|pick|select) (?:one|any(?: one)?|something)(?: (?:for me|yourself))?|your (?:choice|pick|call)|surprise me|up to you|any(?: one)? (?:of (?:them|these|those)|is fine|will do)|whatever you (?:like|think|suggest)|tum(?:hi)? (?:batao|choose karo)|koi bhi)(?: please)?[.! ]*$/;
 
 /** A question about a dish rather than a request for one. */
 const QUALITY =
@@ -489,6 +554,8 @@ function parseRequest(text: string): Parsed {
   if (relaxes) return p;
   // "Ok 2" and "yes 2" say the same as "2".
   let t = rest.replace(/^(?:ok(?:ay)?|yes|yeah|haan?)[ ,]+(?=\d{1,2}(?: please)?[.! ]*$)/, '');
+  // "You choose" hands over the choice between what was just shown.
+  if (LEAVES_IT_TO_ME.test(full)) [p.pick, t] = [1, ''];
   // Taken out of the text at once, so the 2 in "option 2 please" is never read as two portions.
   const pick = PICK.exec(t);
   if (pick) {
@@ -516,7 +583,12 @@ function parseRequest(text: string): Parsed {
     /\bfrom ([\p{L}\p{N}'&. -]{2,60}?)(?=$|[,;.!?]| (?:under|within|with|for|in|and|please|that|which)\b)/u.exec(
       t,
     );
-  if (from && !/^(?:the |my |your )?(?:cart|order|menu)\b/.test(from[1]!))
+  if (
+    from &&
+    !/^(?:(?:the |my |your )?(?:cart|order|menu)|there|here|them|that place|the same (?:place|restaurant))\b/.test(
+      from[1]!,
+    )
+  )
     p.from = from[1]!.replace(/'s$/, '').trim();
   p.from ??= NAMED_SHOP.exec(t)?.[1] ?? null;
   const counted = t.replace(NOT_A_QUANTITY, ' ');
@@ -544,6 +616,9 @@ function parseRequest(text: string): Parsed {
     ).exec(counted) ??
     /\bx ?(\d{1,2})\b/.exec(counted) ??
     /\bdo plates?\b/.exec(counted) ??
+    new RegExp(`\\b(?:just|only) (\\d{1,2}|${NUM_WORD})(?=\\s*(?:[;,.!]|please\\b|$))`).exec(
+      counted,
+    ) ??
     new RegExp(
       `\\bfor (\\d{1,2}|${NUM_WORD})(?= people| persons?| guests?| of us|\\s*(?:[;,.!]|please\\b|$))`,
     ).exec(counted);
@@ -555,6 +630,7 @@ function parseRequest(text: string): Parsed {
       t,
     ) ?? /\b(.+?) instead of (?:the |my |that )?(.+)$/.exec(t);
   const set = (a: Action) => (p.action = a);
+  const cancels = full.replace(new RegExp(KEEP_ORDER.source, 'g'), ' ; ');
 
   const code =
     /\b(?:join|code)\b.*?\b([a-z2-9]{4}[ -]?[a-z2-9]{4})\b(?!.*\b[a-z2-9]{4}[ -]?[a-z2-9]{4}\b)/.exec(
@@ -595,10 +671,23 @@ function parseRequest(text: string): Parsed {
   }
 
   if (wantsAddress) set('address');
+  // "Don't cancel it" asks for nothing to be done, so the state of the order is the useful answer.
   else if (
-    (/\b(cancel|call off)\b/.test(full) && /\border\b/.test(full)) ||
-    /^(?:please |no,? )*cancel(?: (?:it|that|this|everything|all|karo|kar do|please))*[.! ]*$/.test(
+    new RegExp(`^(?:(?:please|no|wait|oh)[ ,]+)*${KEEP_ORDER.source}(?: please)?[.! ]*$`).test(full)
+  )
+    set('track');
+  // Asking whether it is possible is not yet asking for it.
+  else if (
+    /\b(?:can|may|could) i(?: still)? cancel\b|\bpossible to cancel\b|\bhow (?:do|can) i cancel\b/.test(
       full,
+    )
+  )
+    set('track');
+  else if (
+    (/\b(cancel|call off)\b/.test(cancels) && /\border\b/.test(cancels)) ||
+    // "I changed my mind, cancel it" says the same as "cancel it". "Don't cancel" does not.
+    /(?:^|[,.;!] ?|\b(?:and|so|then) )(?:(?:please|no|just|kindly|can you|could you|sorry|ok(?:ay)?),? )*cancel(?: (?:it|that|this|everything|all|karo|kar do|please|now))*[.!? ]*$/.test(
+      cancels,
     )
   )
     set('cancel_order');

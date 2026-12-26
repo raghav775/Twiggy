@@ -39,6 +39,51 @@ describe('Genie end to end (deterministic engine, real MCP tools, real database)
     await u.say('yes');
     expect(await u.orders()).toHaveLength(1);
   });
+  it('puts nothing in the cart when someone only says what they cannot eat', async () => {
+    const u = await start({ budget: 1000 });
+    const r = await u.say("I can't have dairy, it makes me ill");
+    expect((await u.cart()).items).toEqual([]);
+    expect(r.meta.options.length).toBeGreaterThan(0);
+    await u.say('order paneer');
+    expect((await u.cart()).items).toEqual([]);
+  });
+  it('answers "anything cheaper?" with suggestions, and picks among them when asked', async () => {
+    const u = await start({ budget: 1000 });
+    const first = (await u.say('suggest something under 400')).meta.options as Loose[];
+    const least = Math.min(...first.map((o) => o.price));
+    const r = await u.say('anything cheaper?');
+    expect((await u.cart()).items).toEqual([]);
+    const next = r.meta.options as Loose[];
+    if (next.some((o) => !first.find((x) => x.dish_id === o.dish_id)))
+      for (const o of next) expect(o.price).toBeLessThan(least);
+    await u.say('get me the cheapest of those');
+    expect((await u.cart()).items[0].unit_price).toBe(Math.min(...next.map((o) => o.price)));
+  });
+  it('takes the right one of two dishes with the same name', async () => {
+    const u = await start({ budget: 1000 });
+    const twin = (
+      await s.pool.query(
+        `SELECT d.id, d.name, d.search_text FROM dishes d JOIN restaurants r ON r.id=d.restaurant_id, dishes c
+          WHERE c.id='d-chole' AND d.diet='veg' AND d.allergens_known AND d.is_available AND r.is_open
+            AND r.city='Bengaluru' AND d.restaurant_id <> c.restaurant_id ORDER BY d.id LIMIT 1`,
+      )
+    ).rows[0];
+    const rename = (name: string, search: string) =>
+      s.pool.query('UPDATE dishes SET name=$2, search_text=$3 WHERE id=$1', [
+        twin.id,
+        name,
+        search,
+      ]);
+    await rename('Chole Masala', 'chole masala');
+    try {
+      const shown = (await u.say('suggest chole masala')).meta.options as Loose[];
+      expect(shown.map((o) => o.name)).toEqual(['Chole Masala', 'Chole Masala']);
+      await u.say(`I'll have the Chole Masala from ${shown[1].restaurant}`);
+      expect((await u.cart()).items[0].dish_id).toBe(shown[1].dish_id);
+    } finally {
+      await rename(twin.name, twin.search_text);
+    }
+  });
   it('only recommends when asked for suggestions', async () => {
     const u = await start({ diet: 'veg' });
     const r = await u.say('Yaar kuch spicy veg under 300 suggest karo jo 45 min mein aa jaye');

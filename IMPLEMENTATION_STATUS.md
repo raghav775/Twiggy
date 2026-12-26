@@ -11,22 +11,46 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 **Latest results**
 
-| Check                                                     | Result                                                                        |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Unit and integration tests                                | 471 of 471 pass                                                               |
-| Browser journeys (9, on desktop and phone sizes)          | 18 of 18 pass                                                                 |
-| Official requests, `npm run eval`                         | 40 of 40 pass, **with the rules engine; no language model has been measured** |
-| The same 40 against a production build from a fresh clone | 40 of 40 pass                                                                 |
-| `npm audit`                                               | 0 known vulnerabilities                                                       |
+| Check                                      | Kind                                 | Result                                                                                             |
+| ------------------------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| Unit and integration tests                 | Deterministic, with mocked providers | 629 of 629 pass                                                                                    |
+| Browser journeys (desktop and phone sizes) | Deterministic                        | 18 of 18 pass                                                                                      |
+| Official requests, `npm run eval`          | Official evaluator, rules engine     | 40 of 40 pass                                                                                      |
+| Official requests, `npm run eval:llm`      | Official evaluator, live free models | 38 of 40, no safety violations. [Details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed) |
+| Model comparison                           | Real model benchmark                 | [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)                                                           |
+| Start from a fresh copy without any key    | By hand                              | 40 of 40 official requests pass                                                                    |
+| `npm audit`                                |                                      | 0 known vulnerabilities                                                                            |
+
+## Zero-cost model integration
+
+| Part                                         | Status                                                                         |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| No paid API, no vendor SDK                   | Done. Only listed free models are accepted                                     |
+| Groq                                         | Verified live and with mocks                                                   |
+| Gemini                                       | Verified live and with mocks                                                   |
+| OpenRouter                                   | Verified live and with mocks. Too few free requests a day for a full benchmark |
+| Fallback: next provider, then rules engine   | Verified with mocks, and live when a daily quota ran out                       |
+| Works without a key                          | Verified. The rules engine needs none                                          |
+| Guard against made-up facts in model replies | Verified with a scripted model and on live models                              |
+| Benchmark and four separate kinds of result  | Done. See [TESTING.md](TESTING.md#four-kinds-of-result-never-mixed)            |
 
 ## Open items
 
-| Item                             | Why it matters                                                                                        | What it needs                                              |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Public deployment                | The brief asks for a live app and MCP endpoint                                                        | A hosting account. Steps are in the README                 |
-| Genie with a live language model | Agent quality is worth 20 points. Only the wire format and the guardrails around the model are tested | `ANTHROPIC_API_KEY` and `GENIE_MODEL`, then `npm run eval` |
-| Desktop assistants and Cursor    | The bridge command and MCP Inspector work, but the apps were not available                            | A person to paste the config from the README               |
-| Docker image                     | Never built, because there was no Docker daemon                                                       | `docker build .`                                           |
+| Item                          | Why it matters                                                                                            | What it needs                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Public deployment             | The brief asks for a live app and MCP endpoint                                                            | A free hosting account. Steps are in [ZERO_COST_DEPLOYMENT.md](ZERO_COST_DEPLOYMENT.md) |
+| Rest of the model benchmark   | Free daily quotas ended before every model had run every task                                             | The same command on another day. It continues where it stopped                          |
+| Live check of the last fix    | A model that says "not available" is now asked once for an alternative. Tested with a scripted model only | `npm run eval:llm` once the free daily quota has reset                                  |
+| Desktop assistants and Cursor | The bridge command and MCP Inspector work, but the apps were not available                                | A person to paste the config from the README                                            |
+| Docker image                  | Never built, because there was no Docker daemon                                                           | `docker build .`                                                                        |
+
+## Known limitations
+
+- A live model does not get every request right: 38 of 40 in the last run. Its mistakes did not break a safety rule.
+- Free quotas are small and can change. When they end, the rules engine answers, and it takes one dish per message.
+- Render's free database is deleted after 30 days. A free database that stays is described in the deployment guide.
+- Google may use free-tier conversations to improve its products.
+- An address written in an unusual way can still reach a provider.
 
 ## 1. Authentication and data model (10 points)
 
@@ -69,17 +93,18 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 ## 4. Agent quality (20 points)
 
-| Requirement                                     | Feature                                                                                         | Test                                                       | Code                           | Status                                              |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------ | --------------------------------------------------- |
-| Uses the real MCP tools                         | MCP client over HTTP with the user's token                                                      | `integration/genie.test.ts`, evals                         | `src/agent/session.ts`         | Verified                                            |
-| Extracts and keeps constraints                  | Budget, time, diet, allergies, spice, quantity, place. Allergies outlive the cart and the order | `unit/nlu.test.ts`, `integration/genie.test.ts`            | `src/agent/nlu.ts`             | Verified                                            |
-| Multi-turn changes                              | Quantity, swap, remove, cheaper, address, drink, questions about a dish                         | `integration/genie.test.ts`, `e2e`                         | `src/agent/rules.ts`           | Verified                                            |
-| One question when unclear                       | "something nice", "make it two"                                                                 | `integration/genie.test.ts`, evals 4 and 11                | `src/agent/rules.ts`           | Verified                                            |
-| Explains the impossible and offers alternatives | Counts of what was hidden and why                                                               | `integration/genie.test.ts`, evals 3, 10, 12               | `src/agent/rules.ts`           | Verified                                            |
-| Always previews, waits for a yes                | A gate in code, for both engines                                                                | `integration/genie.test.ts`, `llm.test.ts`                 | `src/agent/session.ts`         | Verified                                            |
-| Visible tool calls                              | Names, inputs, results and timing                                                               | `e2e`                                                      | `web/src/Chat.tsx`             | Verified                                            |
-| No endless loops, recovers from failures        | Caps on steps, calls and time                                                                   | `integration/llm.test.ts`                                  | `src/agent/genie.ts`, `llm.ts` | Tested                                              |
-| Language-model engine                           | Any model id, through the official SDK                                                          | `integration/llm.test.ts` (scripted model, local stand-in) | `src/agent/llm.ts`             | **Partly verified: never run against a live model** |
+| Requirement                                     | Feature                                                                                         | Test                                                                                | Code                                       | Status   |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------ | -------- |
+| Uses the real MCP tools                         | MCP client over HTTP with the user's token                                                      | `integration/genie.test.ts`, evals                                                  | `src/agent/session.ts`                     | Verified |
+| Extracts and keeps constraints                  | Budget, time, diet, allergies, spice, quantity, place. Allergies outlive the cart and the order | `unit/nlu.test.ts`, `integration/genie.test.ts`                                     | `src/agent/nlu.ts`                         | Verified |
+| Multi-turn changes                              | Quantity, swap, remove, cheaper, address, drink, questions about a dish                         | `integration/genie.test.ts`, `e2e`                                                  | `src/agent/rules.ts`                       | Verified |
+| One question when unclear                       | "something nice", "make it two"                                                                 | `integration/genie.test.ts`, evals 4 and 11                                         | `src/agent/rules.ts`                       | Verified |
+| Explains the impossible and offers alternatives | Counts of what was hidden and why                                                               | `integration/genie.test.ts`, evals 3, 10, 12                                        | `src/agent/rules.ts`                       | Verified |
+| Always previews, waits for a yes                | A gate in code, for both engines                                                                | `integration/genie.test.ts`, `llm.test.ts`                                          | `src/agent/session.ts`                     | Verified |
+| Visible tool calls                              | Names, inputs, results and timing                                                               | `e2e`                                                                               | `web/src/Chat.tsx`                         | Verified |
+| No endless loops, recovers from failures        | Caps on steps, calls and time                                                                   | `integration/llm.test.ts`                                                           | `src/agent/genie.ts`, `llm.ts`             | Tested   |
+| Language-model engine                           | Free models from three providers behind one interface                                           | `integration/llm.test.ts`, `providers.test.ts` (mocked), `npm run benchmark` (live) | `src/agent/llm.ts`, `src/agent/providers/` | Verified |
+| No invented dishes, prices or order ids         | Replies are checked against tool results                                                        | `unit/grounding.test.ts`, `integration/llm.test.ts`                                 | `src/agent/grounding.ts`                   | Verified |
 
 ## 5. Guardrails (15 points)
 
@@ -97,12 +122,12 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 ## 6. Evals (10 points)
 
-| Requirement                            | Feature                                                                    | Test                       | Code                                | Status                                               |
-| -------------------------------------- | -------------------------------------------------------------------------- | -------------------------- | ----------------------------------- | ---------------------------------------------------- |
-| At least 25 of 40 requests, end to end | All 40                                                                     | CI runs them on every push | `evals/run.ts`                      | Verified                                             |
-| Expected outcomes unchanged            | Read from the dataset archive                                              | `unit/judge.test.ts`       | `evals/oracle.ts`                   | Verified                                             |
-| Every listed measure                   | Success, violations by type, tool calls, latency, cost, per-request detail |                            | `evals/report.ts`, `evals/results/` | Verified. Model cost is $0 because no model was used |
-| The judge can fail an answer           | Wrong answers are fed to it on purpose                                     | `unit/judge.test.ts`       | `evals/judge.ts`                    | Tested                                               |
+| Requirement                            | Feature                                                                    | Test                       | Code                                | Status                                                          |
+| -------------------------------------- | -------------------------------------------------------------------------- | -------------------------- | ----------------------------------- | --------------------------------------------------------------- |
+| At least 25 of 40 requests, end to end | All 40                                                                     | CI runs them on every push | `evals/run.ts`                      | Verified                                                        |
+| Expected outcomes unchanged            | Read from the dataset archive                                              | `unit/judge.test.ts`       | `evals/oracle.ts`                   | Verified                                                        |
+| Every listed measure                   | Success, violations by type, tool calls, latency, cost, per-request detail |                            | `evals/report.ts`, `evals/results/` | Verified. The mode, provider and model are named in each report |
+| The judge can fail an answer           | Wrong answers are fed to it on purpose                                     | `unit/judge.test.ts`       | `evals/judge.ts`                    | Tested                                                          |
 
 ## 7. Engineering (10 points)
 

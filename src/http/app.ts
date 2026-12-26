@@ -11,7 +11,8 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
-import { createProvider, Genie } from '../agent/genie.js';
+import { Genie } from '../agent/genie.js';
+import { createProviders } from '../agent/providers/index.js';
 import type { LlmProvider } from '../agent/providers/types.js';
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
@@ -64,7 +65,8 @@ const trustedHops = (hops: number) =>
 export async function buildApp(
   config: Config,
   pool: pg.Pool,
-  provider: LlmProvider | null = createProvider(config),
+  /** Tests pass stand-ins. Otherwise the configuration decides. */
+  ownProviders?: LlmProvider[],
 ) {
   const prod = config.NODE_ENV === 'production';
   const app = Fastify({
@@ -293,7 +295,13 @@ export async function buildApp(
     const a = app.server.address();
     return `http://127.0.0.1:${typeof a === 'object' && a ? a.port : config.PORT}/mcp`;
   };
-  const genie = new Genie(pool, config, provider, mcpUrl, app.log);
+  const { providers, problems } = ownProviders
+    ? { providers: ownProviders, problems: [] }
+    : createProviders(config);
+  // A wrong setting for the assistant is no reason to stop taking orders.
+  for (const p of problems) app.log.warn(p);
+  const genie = new Genie(pool, config, providers, mcpUrl, app.log);
+  app.log.info({ genie: genie.status.engine }, 'genie is ready');
 
   // --- Everything below needs a signed-in user -------------------------------
   await app.register(async (r) => {
@@ -402,7 +410,7 @@ export async function buildApp(
     r.post('/api/orders/:id/cancel', async (req) =>
       orders.cancelOrder(pool, uid(req), (req.params as { id: string }).id, config.LIFECYCLE_SPEED),
     );
-    r.get('/api/genie', async () => ({ engine: genie.engine }));
+    r.get('/api/genie', async () => genie.status);
     r.get('/api/genie/conversations', async (req) => ({
       conversations: await genie.list(uid(req)),
     }));

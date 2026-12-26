@@ -277,6 +277,8 @@ export const TOOLS: ToolDef[] = [
         budget_including_fees: Money.nullable(),
         max_price: Money.nullable(),
         max_eta_minutes: z.number().nullable(),
+        min_spice: z.number().nullable(),
+        max_spice: z.number().nullable(),
       }),
       corrected_words: z
         .array(z.object({ from: z.string(), to: z.string() }))
@@ -284,6 +286,11 @@ export const TOOLS: ToolDef[] = [
       unmatched_words: z
         .array(z.string())
         .describe('Query words found on no menu in any city: not on offer, or not food'),
+      ignored_words: z
+        .array(z.string())
+        .describe(
+          'Query words such as "light" that no record can answer. Nothing was filtered by them',
+        ),
       hidden_matches: z
         .object({
           diet: z.number(),

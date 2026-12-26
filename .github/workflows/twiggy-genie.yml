@@ -38,12 +38,12 @@ jobs:
         run: npm audit --audit-level=high
       - name: Committed secrets
         run: |
-          if git grep -nIE 'sk-ant-[A-Za-z0-9_-]{16,}|twg_[A-Za-z0-9_-]{43}|cnf_[A-Za-z0-9_-]{43}|-----BEGIN [A-Z ]*PRIVATE KEY' -- .; then
+          if git grep -nIE 'gsk_[A-Za-z0-9]{40,}|AIza[A-Za-z0-9_-]{35}|sk-[A-Za-z0-9_-]{24,}|twg_[A-Za-z0-9_-]{43}|cnf_[A-Za-z0-9_-]{43}|-----BEGIN [A-Z ]*PRIVATE KEY' -- .; then
             echo 'A secret-looking value is committed.'; exit 1
           fi
 
   tests:
-    name: Unit, integration, migrations
+    name: Backend, MCP, guardrails, providers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -64,7 +64,17 @@ jobs:
         run: npm run migrate && npm run migrate
       - name: Official dataset loads twice and the committed report is current
         run: npm run ingest && npm run ingest && git diff --exit-code docs/DATASET_REPORT.md
-      - run: npm test
+      # No step here has an API key. Providers are played by a local server (mocked provider tests).
+      - name: Guardrails (diet, allergens, budget, confirmation, duplicates)
+        run: npm run test:guardrails
+      - name: Prompt injection and untrusted model output
+        run: npm run test:injection
+      - name: MCP server
+        run: npm run test:mcp
+      - name: Mocked provider tests
+        run: npm run test:providers
+      - name: Everything, including backend and authentication
+        run: npm test
 
   browser:
     name: Browser journeys
@@ -88,7 +98,7 @@ jobs:
       - run: npm run test:e2e
 
   evals:
-    name: Official intents, end to end
+    name: Official intents, deterministic mode
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -105,7 +115,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run eval
+      - name: All 40 intents with the rules engine, no key and no provider
+        run: npm run eval
       - uses: actions/upload-artifact@v4
         if: always()
         with:

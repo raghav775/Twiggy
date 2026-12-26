@@ -17,7 +17,7 @@ export type Loose = any;
 /** A real HTTP server on a real Postgres database, with the fixture catalog loaded fresh. */
 export async function startServer(
   over: Partial<Record<keyof Config, string>> = {},
-  provider: LlmProvider | null = null,
+  providers: LlmProvider[] = [],
 ) {
   const config = loadConfig({
     NODE_ENV: 'test',
@@ -27,7 +27,7 @@ export async function startServer(
     AUTH_RATE_LIMIT_PER_MINUTE: '1000',
     RATE_LIMIT_PER_MINUTE: '10000',
     LIFECYCLE_SPEED: '1',
-    GENIE_PROVIDER: 'rules',
+    GENIE_LLM_PROVIDER: 'rules',
     ...over,
   });
   // Each server gets its own database, so test files can run side by side.
@@ -40,7 +40,7 @@ export async function startServer(
   const pool = createPool(config);
   await migrate(pool);
   await loadCatalog(pool, fixture.restaurants, fixture.dishes.map(enrich));
-  const app = await buildApp(config, pool, provider);
+  const app = await buildApp(config, pool, providers);
   await app.listen({ port: Number(over.PORT ?? 0), host: '127.0.0.1' });
   const url = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 

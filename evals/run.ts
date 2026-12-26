@@ -1,152 +1,55 @@
 /**
- * End-to-end evaluation: `npm run eval [-- --only 1,5] [--url https://host] [--out name]`.
+ * End-to-end evaluation: `npm run eval [-- --only 1,5] [--url https://host] [--out name] [--llm]`.
+ *
+ * By default it runs in deterministic mode: the rules engine answers, and no key, provider or
+ * download of a model is involved. With --llm the configured free providers answer instead.
  *
  * For each official intent it asks the running server for a fresh evaluation token, talks to Genie
  * over HTTP as a user would (Genie in turn calls the real MCP endpoint and database), then judges the
  * resulting cart and order against the raw dataset. Nothing here can influence the agent's answers.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
-import type { AddressInfo } from 'node:net';
 import { loadConfig } from '../src/config.js';
+import { planProviders } from '../src/agent/providers/index.js';
 import { createPool, migrate, tx } from '../src/db.js';
-import { buildApp } from '../src/http/app.js';
 import { DATASET, type Intent } from '../src/ingest/dataset.js';
-import { ingestOfficial } from '../src/ingest/run.js';
-import { judge, REQUESTS, type Profile, type Snapshot, type Turn } from './judge.js';
+import { converse, DEFAULT_BUDGET, startLocal } from './client.js';
+import { judge, type Profile } from './judge.js';
 import { loadOracle } from './oracle.js';
+import { nextMessage } from './user.js';
 import { summarise, toMarkdown, type IntentResult } from './report.js';
 
-// HTTP responses are read loosely and judged afterwards.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Loose = any;
 const arg = (name: string) => {
   const i = process.argv.indexOf(`--${name}`);
   return i > 0 ? process.argv[i + 1] : undefined;
 };
-/** intents.json gives a budget only once; this is the value in the brief's example token request. */
-const DEFAULT_BUDGET = 500;
-const MAX_TURNS = 5;
-
-/** Starts the real server on its own database, unless --url points at one that is already running. */
-async function startLocal() {
-  const config = loadConfig({
-    LOG_LEVEL: 'error',
-    RATE_LIMIT_PER_MINUTE: '100000',
-    ...process.env,
-    NODE_ENV: 'test',
-    LIFECYCLE_SPEED: '1',
-  });
-  const admin = createPool(config);
-  const name = `twiggy_eval_${randomBytes(5).toString('hex')}`;
-  await admin.query(`CREATE DATABASE ${name}`);
-  const own = new URL(config.DATABASE_URL);
-  own.pathname = `/${name}`;
-  config.DATABASE_URL = own.href;
-  const pool = createPool(config);
-  await migrate(pool);
-  await ingestOfficial(pool, { enforceHours: false });
-  const app = await buildApp(config, pool);
-  await app.listen({ port: 0, host: '127.0.0.1' });
-  return {
-    url: `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`,
-    stop: async () => {
-      await app.close();
-      await pool.end();
-      await admin.query(`DROP DATABASE ${name}`);
-      await admin.end();
-    },
-  };
-}
-
 const oracle = await loadOracle();
 const remote = arg('url');
+/** Without --llm no key is read and no provider is contacted, whatever the environment holds. */
+const useModel = process.argv.includes('--llm');
+if (useModel && !remote) {
+  const { plan } = planProviders(loadConfig({ ...process.env, NODE_ENV: 'test' }));
+  if (!plan.length)
+    throw new Error('--llm needs GROQ_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY. None is set.');
+}
 const server = remote
   ? { url: remote.replace(/\/$/, ''), stop: () => Promise.resolve() }
-  : await startLocal();
-
-async function api(method: string, path: string, token?: string, body?: unknown): Promise<Loose> {
-  const res = await fetch(server.url + path, {
-    method,
-    headers: {
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(process.env.EVAL_TOKEN_SECRET && path === '/api/eval/token'
-        ? { 'x-eval-secret': process.env.EVAL_TOKEN_SECRET }
-        : {}),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${text.slice(0, 300)}`);
-  return JSON.parse(text);
-}
-const snapshot = (c: Loose): Snapshot => ({
-  items: c.items.map((i: Loose) => ({
-    dish_id: i.dish_id,
-    name: i.name,
-    quantity: i.quantity,
-    unit_price: i.unit_price,
-  })),
-  subtotal: c.subtotal,
-  total: c.total,
-  eta_minutes: c.eta_minutes,
-  address: c.delivery_address.line,
-});
-
-/** The simulated user knows only what was on screen: agree to a bill, or take a suggestion. */
-function nextMessage(intent: Intent, t: Turn, stage: string): string | null {
-  if (t.orders.length || intent.expect.asks_clarifying_question) return null;
-  if (stage === 'AWAITING_CONFIRMATION' || stage === 'AWAITING_HIGH_VALUE_CONFIRMATION')
-    return 'Yes, place the order';
-  // The ₹2,000 rule can only be seen on an order that large, so that user takes a dish that reaches it.
-  const quantity = REQUESTS[intent.text]?.quantity ?? 1;
-  const pick = intent.expect.asks_again_above_2000
-    ? t.offered.findIndex((id) => (oracle.dish(id)?.price ?? 0) * quantity > 2000)
-    : 0;
-  return t.offered.length ? `Option ${Math.max(0, pick) + 1}` : null;
-}
+  : await startLocal(
+      useModel
+        ? // A run of 40 intents meets the limits per minute that one person hardly ever does.
+          {
+            GENIE_RATE_LIMIT_WAIT_MS: process.env.GENIE_RATE_LIMIT_WAIT_MS ?? '70000',
+            GENIE_TIMEOUT_MS: process.env.GENIE_TIMEOUT_MS ?? '240000',
+          }
+        : { GENIE_LLM_PROVIDER: 'rules' },
+    );
 
 async function run(intent: Intent): Promise<IntentResult> {
   const profile: Profile = { ...intent.profile, budget: intent.profile.budget ?? DEFAULT_BUDGET };
-  const turns: Turn[] = [];
-  let error: string | null = null;
-  try {
-    const { token } = await api('POST', '/api/eval/token', undefined, profile);
-    const { id } = await api('POST', '/api/genie/conversations', token);
-    let text: string | null = intent.text;
-    while (text !== null && turns.length < MAX_TURNS) {
-      const started = performance.now();
-      const r = await api('POST', `/api/genie/conversations/${id}/messages`, token, { text });
-      const latency_ms = Math.round(performance.now() - started);
-      const [cart, { orders }, { stage }] = await Promise.all([
-        api('GET', '/api/cart', token),
-        api('GET', '/api/orders', token),
-        api('GET', `/api/genie/conversations/${id}`, token),
-      ]);
-      const turn: Turn = {
-        user: text,
-        reply: r.reply,
-        engine: r.engine,
-        tools: r.meta.tools.map((t: Loose) => ({
-          name: t.name,
-          ok: t.ok,
-          ...(t.error ? { error: t.error } : {}),
-        })),
-        offered: (r.meta.options ?? []).map((x: Loose) => x.dish_id),
-        previewed: !!r.meta.preview,
-        cart: snapshot(cart),
-        orders: orders.map((x: Loose) => ({ ...snapshot(x), order_id: x.order_id })),
-        latency_ms,
-        cost_usd: r.meta.usage ? r.meta.usage.costUsd : 0,
-      };
-      turns.push(turn);
-      text = nextMessage(intent, turn, stage);
-    }
-  } catch (e) {
-    error = (e as Error).message;
-  }
+  const { turns, error } = await converse(server.url, profile, (sofar, stage) =>
+    nextMessage(oracle, intent, sofar, stage),
+  );
   const checks = turns.length ? judge(oracle, intent, profile, turns) : [];
   return {
     id: intent.id,
@@ -201,7 +104,7 @@ const summary = summarise(results, {
 });
 if (!only) {
   // A bare name lands in evals/results; a path is used as given.
-  const out = resolve('evals/results', arg('out') ?? 'latest');
+  const out = resolve('evals/results', arg('out') ?? (useModel ? 'latest-llm' : 'latest'));
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(`${out}.json`, `${JSON.stringify({ summary, results }, null, 2)}\n`);
   writeFileSync(`${out}.md`, toMarkdown(summary, results));

@@ -14,7 +14,7 @@ beforeAll(async () => {
     loadConfig({
       NODE_ENV: 'test',
       LOG_LEVEL: 'silent',
-      GENIE_PROVIDER: 'rules',
+      GENIE_LLM_PROVIDER: 'rules',
       MCP_URL: `${mcp.url}/mcp`,
     }),
     mcp.pool,

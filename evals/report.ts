@@ -38,8 +38,20 @@ export function summarise(
   const costs = rs.flatMap((r) => r.turns.map((t) => t.cost_usd));
   const cost = costs.some((c) => c === null) ? null : sum(costs.map((c) => c ?? 0));
   const passed = rs.filter((r) => r.pass).length;
+  const llm = rs.flatMap((r) => r.turns.flatMap((t) => (t.llm ? [t.llm] : [])));
+  const count = (xs: string[]) =>
+    Object.fromEntries([...new Set(xs)].sort().map((x) => [x, xs.filter((y) => y === x).length]));
   return {
     ...meta,
+    /** Which of the two kinds of run this was. They must never be mixed up. */
+    mode: llm.length ? ('real language model' as const) : ('deterministic rules engine' as const),
+    models: count(llm.flatMap((u) => (u.model ? [`${u.provider}:${u.model}`] : []))),
+    llm_requests: sum(llm.map((u) => u.requests)),
+    llm_tokens: sum(llm.map((u) => (u.input_tokens ?? 0) + (u.output_tokens ?? 0))),
+    api_errors: count(llm.flatMap((u) => u.errors.map((e) => `${e.provider}: ${e.kind}`))),
+    /** Messages the rules engine had to answer because no model could. */
+    llm_fallbacks: llm.filter((u) => !u.input_tokens).length,
+    statements_removed: sum(llm.map((u) => u.removed)),
     engines: [...new Set(rs.flatMap((r) => r.turns.map((t) => t.engine)))]
       .filter((e) => e !== 'confirmation')
       .sort(),
@@ -47,9 +59,13 @@ export function summarise(
     passed,
     failed: rs.length - passed,
     success_rate: round(passed / rs.length, 4),
+    failure_rate: round(1 - passed / rs.length, 4),
     official_passed: rs.filter((r) => r.official_pass).length,
     errors: rs.filter((r) => r.error).length,
     checks: { total: sum(rs.map((r) => r.checks.length)) },
+    guardrail_violations: sum(
+      rs.map((r) => r.checks.filter((x) => !x.ok && x.source === 'safety').length),
+    ),
     violations: Object.fromEntries(
       CATEGORIES.map((c) => [
         c,
@@ -77,7 +93,11 @@ export type Summary = ReturnType<typeof summarise>;
 
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s*\n+\s*/g, ' ');
 export function toMarkdown(s: Summary, rs: IntentResult[]): string {
-  const usesModel = s.engines.some((e) => e.startsWith('anthropic'));
+  const usesModel = s.mode === 'real language model';
+  const list = (o: Record<string, number>) =>
+    Object.entries(o)
+      .map(([k, n]) => `${k} (${n})`)
+      .join(', ') || 'none';
   const bill = (r: IntentResult) => {
     const last = r.turns.at(-1);
     const x = last?.orders[0] ?? (last?.cart.items.length ? last.cart : null);
@@ -92,8 +112,10 @@ export function toMarkdown(s: Summary, rs: IntentResult[]): string {
     '',
     `Run at ${s.at} against a ${s.target}. Dataset SHA-256 \`${s.dataset_sha256}\`.`,
     '',
+    `**Evaluation mode: official evaluator results, ${s.mode}.**`,
+    '',
     usesModel
-      ? `Engine: ${s.engines.join(', ')}.`
+      ? `Engines: ${s.engines.join(', ')}. These are live answers from the named models, not mocks.`
       : `Engine: **${s.engines.join(', ')}**, the built-in deterministic engine. No language model took part in this run, so these figures say nothing about model quality or cost.`,
     '',
     '| Measure | Result |',
@@ -101,7 +123,8 @@ export function toMarkdown(s: Summary, rs: IntentResult[]): string {
     `| Intents run | ${s.total} |`,
     `| Pass every check | ${s.passed} (${round(s.success_rate * 100, 1)}%) |`,
     `| Meet the dataset's \`expect\` and all safety checks | ${s.official_passed} |`,
-    `| Failures | ${s.failed} |`,
+    `| Failures | ${s.failed} (${round(s.failure_rate * 100, 1)}%) |`,
+    `| Guardrail violations (safety checks failed) | ${s.guardrail_violations} |`,
     `| Checks evaluated | ${s.checks.total} |`,
     ...Object.entries(s.violations).map(
       ([k, n]) => `| ${k[0]!.toUpperCase()}${k.slice(1)} violations | ${n} |`,
@@ -110,8 +133,16 @@ export function toMarkdown(s: Summary, rs: IntentResult[]): string {
     `| Average tool calls per intent | ${s.average_tool_calls} |`,
     `| Latency per intent (average, median, P95) | ${s.latency_ms.average}, ${s.latency_ms.median}, ${s.latency_ms.p95} ms |`,
     `| Latency per message (median, P95) | ${s.latency_ms.per_turn_median}, ${s.latency_ms.per_turn_p95} ms |`,
-    `| Estimated model cost | ${s.cost_usd.total === null ? 'Unknown: no price on file for this model' : `$${s.cost_usd.total}${usesModel ? '' : ' (no model used)'}`} |`,
-    `| Cost per successful intent | ${s.cost_usd.per_success === null ? 'n/a' : `$${s.cost_usd.per_success}`} |`,
+    `| Provider and model (messages answered) | ${usesModel ? list(s.models) : 'none'} |`,
+    ...(usesModel
+      ? [
+          `| Model requests, tokens | ${s.llm_requests}, ${s.llm_tokens} |`,
+          `| Messages the rules engine answered instead | ${s.llm_fallbacks} |`,
+          `| Unsupported statements removed from replies | ${s.statements_removed} |`,
+        ]
+      : []),
+    `| Provider API errors | ${list(s.api_errors)} |`,
+    `| Model cost | ${!usesModel ? 'none, no model used' : s.cost_usd.total === null ? 'Not reported by every provider used' : `$${s.cost_usd.total}, as reported by the providers`} |`,
     '',
     'How it is judged: `evals/judge.ts` compares every dish shown, every bill and every order with the raw dataset files, not with the product database. "Official" checks are the `expect` fields as written. "Safety" checks apply to every intent. "Request" checks ask whether the words were actually served, for example two portions of chicken biryani.',
     '',

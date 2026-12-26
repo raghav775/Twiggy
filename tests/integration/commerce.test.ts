@@ -39,6 +39,33 @@ describe('search', () => {
     ]);
     expect(ids(await get(await s.evalToken({ diet: 'eggetarian' })))).toContain('d-egg');
   });
+  it('reads words that describe a dish as filters, and only ever narrows with them', async () => {
+    const t = await s.evalToken({ budget: 1000 });
+    const spicy = await get(t, '&query=spicy%20vegetarian%20dinner');
+    expect(spicy.applied).toMatchObject({ diet: 'veg', min_spice: 3 });
+    expect(spicy.unmatched_words).toEqual([]);
+    expect(spicy.ignored_words).toEqual(['dinner']);
+    const light = await get(t, '&query=light%20lunch');
+    expect(light.ignored_words).toEqual(['light', 'lunch']);
+    expect(ids(light).length).toBeGreaterThan(0);
+    const free = await get(t, '&query=gluten-free%20curry%20without%20onion%2C%20no%20nuts');
+    expect(free.applied.allergens_excluded.sort()).toEqual(['gluten', 'peanut', 'tree_nut']);
+    expect(free.ignored_words).toEqual(['onion']);
+    expect(free.unmatched_words).toEqual([]);
+    // Food that is on no menu still finds nothing.
+    expect(ids(await get(t, '&query=sushi%20lunch'))).toEqual([]);
+    expect(ids(spicy).length).toBeGreaterThan(0);
+    for (const r of spicy.restaurants)
+      for (const d of r.matching_dishes)
+        expect(d).toMatchObject({ diet: 'veg', full_match: true, spice_level: expect.any(Number) });
+    const vegan = await get(t, '&query=vegan');
+    expect(vegan.applied).toMatchObject({ diet: 'veg', allergens_excluded: ['dairy'] });
+    expect((await get(t, '&query=non-veg%20biryani')).applied.diet).toBe('nonveg');
+    // A stated filter wins over a word, and no word loosens the profile.
+    expect((await get(t, '&query=spicy%20paneer&min_spice=1')).applied.min_spice).toBe(1);
+    const jain = await s.evalToken({ diet: 'jain' });
+    expect((await get(jain, '&query=veg')).applied.diet).toBe('jain');
+  });
   it('a filter cannot loosen the profile diet', async () => {
     expect(ids(await get(await s.evalToken({ diet: 'veg' }), '&diet=nonveg'))).not.toContain(
       'd-chicken',

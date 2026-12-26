@@ -10,7 +10,9 @@ There are three parts on one set of rules:
 
 Diet, allergies, budget and confirmation are enforced on the server, so neither a language model nor an outside client can talk its way past them.
 
-**Status.** All mandatory features are built and tested locally and in CI. It is not deployed yet, and Genie's language-model engine has only been tested against a stand-in for the model API. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) says exactly what is verified and how.
+It costs nothing to run. Genie works without any API key, and with a free key from Groq, Google or OpenRouter it uses a language model. No paid service is needed or used.
+
+**Status.** All mandatory features are built and tested. Free language models have been measured on live requests ([MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)). It is not deployed yet. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) says exactly what is verified and how.
 
 ## Quick start
 
@@ -32,7 +34,7 @@ Download, check and load the official dataset, build, and start:
 npm run ingest && npm run build && npm start
 ```
 
-Open http://localhost:8080. The defaults match the database above; [.env.example](.env.example) lists every setting. For development, run `npm run dev` (API, MCP and Genie) and `npm run dev:web` (web app with live reload) in two terminals.
+Open http://localhost:8080. No API key is needed. The defaults match the database above; [.env.example](.env.example) lists every setting. For development, run `npm run dev` (API, MCP and Genie) and `npm run dev:web` (web app with live reload) in two terminals.
 
 ## What it does
 
@@ -141,17 +143,29 @@ npx playwright install chromium && npm run test:e2e
 npm run eval
 ```
 
-The evaluation runs all 40 official requests end to end: token endpoint, Genie, MCP tools, database, then an independent judge that reads the raw dataset. The last run met **40 of 40** with no diet, allergy, budget or confirmation violations. **That run used the built-in rules engine, so it says nothing about how well a language model does.** Full results: [evals/results/latest.md](evals/results/latest.md). See [TESTING.md](TESTING.md) for what each suite covers.
+The evaluation runs all 40 official requests end to end: token endpoint, Genie, MCP tools, database, then an independent judge that reads the raw dataset. The last run met **40 of 40** with no diet, allergy, budget or confirmation violations. It uses the built-in rules engine and contacts no provider. Full results: [evals/results/latest.md](evals/results/latest.md).
+
+Live models are measured separately, with `npm run eval:llm` and `npm run benchmark`. In the last live run 38 of the 40 requests met the dataset's expectations, with no safety violations ([details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed)). [TESTING.md](TESTING.md) covers what each suite does.
 
 ## Genie's two engines
 
-Set `ANTHROPIC_API_KEY` and `GENIE_MODEL` (the model id to use) and Genie plans with a language model. Without a key, or if the model fails before it has changed anything, a deterministic rules engine answers instead. Both go through the same tools and the same checks.
+**Without a key** a deterministic rules engine plans every step. It handles all 40 official requests, English and Hinglish.
+
+**With a free key** a language model plans instead. It can also take several dishes in one message and talk more freely. Set any one of these before `npm start`. The first did best in [our tests](MODEL_BENCHMARK.md):
+
+| Variable             | Free key from                                                      |
+| -------------------- | ------------------------------------------------------------------ |
+| `GEMINI_API_KEY`     | [aistudio.google.com/apikey](https://aistudio.google.com/apikey)   |
+| `GROQ_API_KEY`       | [console.groq.com/keys](https://console.groq.com/keys)             |
+| `OPENROUTER_API_KEY` | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) |
+
+If a provider is out of quota or down, Genie tries the next one that has a key and then the rules engine. Both engines go through the same tools and the same checks. The chat page shows which one is answering. Free tiers have daily limits, and providers may keep what is typed: [ZERO_COST_DEPLOYMENT.md](ZERO_COST_DEPLOYMENT.md) has the limits, the privacy notes and how to avoid charges.
 
 ## Deployment
 
-One Node process and one PostgreSQL database are enough.
+One Node process and one PostgreSQL database are enough, and both fit on free plans. [ZERO_COST_DEPLOYMENT.md](ZERO_COST_DEPLOYMENT.md) is the step-by-step guide, including what free plans don't give you.
 
-**Render.** [render.yaml](render.yaml) describes both. Choose New > Blueprint, select this repository, and apply. The first start creates the tables and loads the dataset. Its build and start commands were tested on a fresh clone, but the blueprint has not been run on Render.
+**Render.** [render.yaml](render.yaml) describes both. Choose New > Blueprint, select this repository, and apply. The first start creates the tables and loads the dataset. Its build and start commands were tested on a fresh copy, but the blueprint has not been run on Render. **Render deletes a free database after 30 days.**
 
 **Any other host.** Build with `npm ci --include=dev && npm run build`, start with `node dist/main.js`, and set at least:
 
@@ -161,6 +175,7 @@ One Node process and one PostgreSQL database are enough.
 | `DATABASE_URL`                            | Your database. Add `DATABASE_SSL=true` if it needs TLS                              |
 | `SEED_ON_START`                           | `true` loads the dataset into an empty database                                     |
 | `TRUST_PROXY_HOPS`                        | `1` behind a typical host's proxy, so rate limits see real addresses                |
+| `GEMINI_API_KEY` or another provider key  | Optional. Without one the rules engine answers                                      |
 | `EVAL_TOKEN_ENABLED`, `EVAL_TOKEN_SECRET` | Only if evaluators need the token endpoint. They send the secret as `x-eval-secret` |
 
 There is also a [Dockerfile](Dockerfile), which has not been built yet because no Docker daemon was available.
@@ -178,14 +193,15 @@ EVAL_TOKEN_SECRET=your-secret npm run eval -- --url https://your-app.example --o
 - Payments, email verification, password reset and real couriers are out of scope. Order progress is simulated.
 - An address without coordinates is placed at the city centre, because there is no geocoder.
 - Rate limits are kept in memory, so each copy of the server counts separately.
-- The rules engine understands food requests, not open conversation.
+- The rules engine understands food requests, not open conversation, and takes one dish per message.
+- Free model quotas are small and can change: about 200 messages a day on a Gemini key and 40 on a Groq key. After that the rules engine answers.
 - Orders start as soon as they are confirmed. Genie says so when asked for a set time or day.
 - Browser speech recognition may send audio to the browser's vendor.
 
-Next steps would be measuring a live model on the 40 requests, a shared rate-limit store, address lookup and payments.
+Next steps would be a shared rate-limit store, address lookup and payments.
 
 ## More
 
-[ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) · [TESTING.md](TESTING.md) · [API](docs/API.md) · [MCP tools](docs/MCP_TOOLS.md) · [Requirement status](IMPLEMENTATION_STATUS.md) · [Failure log](TEST_FAILURES.md)
+[Model benchmark](MODEL_BENCHMARK.md) · [Running it for free](ZERO_COST_DEPLOYMENT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) · [TESTING.md](TESTING.md) · [API](docs/API.md) · [MCP tools](docs/MCP_TOOLS.md) · [Requirement status](IMPLEMENTATION_STATUS.md) · [Failure log](TEST_FAILURES.md)
 
-Built with TypeScript, Fastify, PostgreSQL, the official MCP and Anthropic SDKs, React, Vite and Tailwind.
+Built with TypeScript, Fastify, PostgreSQL, the official MCP SDK, React, Vite and Tailwind.

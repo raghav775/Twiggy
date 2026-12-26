@@ -21,12 +21,17 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
+    "test:mcp": "vitest run tests/integration/mcp.test.ts tests/integration/split.test.ts",
+    "test:guardrails": "vitest run tests/unit/diet-allergens.test.ts tests/unit/commerce-rules.test.ts tests/integration/commerce.test.ts tests/integration/genie.test.ts",
+    "test:injection": "vitest run tests/unit/catalog-injection.test.ts tests/unit/grounding.test.ts tests/integration/llm.test.ts",
+    "test:providers": "vitest run tests/unit/config.test.ts tests/integration/providers.test.ts",
     "build:web": "vite build --config web/vite.config.ts --logLevel warn",
     "test:e2e": "npm run build:web && playwright test --trace off",
-    "eval": "tsx evals/run.ts"
+    "eval": "tsx evals/run.ts",
+    "eval:llm": "tsx evals/run.ts --llm",
+    "benchmark": "tsx evals/benchmark.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.25.0",
     "@fastify/cookie": "^11.1.6",
     "@fastify/helmet": "^13.2.1",
     "@fastify/rate-limit": "^11.3.1",

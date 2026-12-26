@@ -33,7 +33,7 @@ Read only. Required tool.
 | `limit` | integer | no | Dishes per page, 10 by default (from 1 to 50) |
 | `offset` | integer | no | (from 0 to 100000) |
 
-Returns: `city`, `applied`, `corrected_words`, `unmatched_words`, `hidden_matches`, `restaurants`, `total_dishes`, `limit`, `offset`, `next_offset`.
+Returns: `city`, `applied`, `corrected_words`, `unmatched_words`, `ignored_words`, `hidden_matches`, `restaurants`, `total_dishes`, `limit`, `offset`, `next_offset`.
 
 Errors: `UNKNOWN_CITY`, `ADDRESS_REQUIRED`.
 

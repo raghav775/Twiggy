@@ -36,6 +36,8 @@ test('signup, natural-language order, confirmation and live tracking to delivery
   await expect(page.getByRole('button', { name: /Place order for/ })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Subtotal').filter({ visible: true })).toHaveCount(isMobile ? 1 : 2); // card, plus the side cart
   await expect(preview).toContainText('12 MG Road');
+  // Whoever reads the messages is named. Without a key that is nobody else.
+  await expect(page.getByText('Your messages stay with Twiggy')).toBeVisible();
   await page
     .getByText(/\d+ steps/)
     .last()

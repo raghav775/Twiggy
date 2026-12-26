@@ -96,7 +96,7 @@ Placement fails with `CONFIRMATION_INVALID` (403), or with 409 for `CONFIRMATION
 
 | Route                                        | Body                                                                                                                                                        |
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/genie`                             | Which engine is active                                                                                                                                      |
+| `GET /api/genie`                             | Which engine answers next, and which providers are ready or resting                                                                                         |
 | `GET /api/genie/conversations`               |                                                                                                                                                             |
 | `POST /api/genie/conversations`              | 201 `id`                                                                                                                                                    |
 | `GET /api/genie/conversations/:id`           | Stage and messages                                                                                                                                          |

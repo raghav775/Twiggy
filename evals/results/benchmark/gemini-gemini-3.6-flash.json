@@ -1,0 +1,222 @@
+{
+ "provider": "gemini",
+ "model": "gemini-3.6-flash",
+ "effort": "low",
+ "tasks": {
+  "official-1": {
+   "title": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+   "prompt": "0154e223c5e7",
+   "at": "2026-12-26T21:23:26.939Z",
+   "status": "provider_failed",
+   "reason": "timeout",
+   "pass": false,
+   "scores": [],
+   "requests": [
+    {
+     "ms": 13695,
+     "ok": true,
+     "tokens": 2545
+    },
+    {
+     "ms": 15761,
+     "ok": true,
+     "tokens": 2687
+    },
+    {
+     "ms": 45001,
+     "ok": false,
+     "kind": "timeout",
+     "tokens": 0
+    }
+   ],
+   "turns": [
+    {
+     "user": "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian",
+     "reply": "I've added **Mysore Masala Dosa (Regular)** from Sweet Corner 85: ₹272, about 22 min, rated 4.7.\n\nFrom **Sweet Corner 85**\n- 1 x Mysore Masala Dosa (Regular): ₹272\nSubtotal ₹272, delivery ₹15, service ₹5\n**Total ₹292**, arriving in about 22 min at City centre, Bengaluru.\nChecked for your veg diet and allergies (peanut).\n\nOther options: Pani Puri (Regular) (Urban Junction 109, ₹92).\n\nShall I place this order?",
+     "engine": "rules (model unavailable)",
+     "tools": [
+      {
+       "name": "set_order_limits",
+       "ok": true,
+       "args": {
+        "max_total": 300,
+        "max_eta_minutes": 30,
+        "allergens": [
+         "peanut"
+        ],
+        "diet": "veg"
+       }
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "min_spice": 3,
+        "query": "paneer"
+       }
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "min_spice": 3,
+        "query": "biryani"
+       }
+      },
+      {
+       "name": "view_cart",
+       "ok": true,
+       "args": {}
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "diet": "veg",
+        "allergens": [
+         "peanut"
+        ],
+        "max_eta_minutes": 30,
+        "min_spice": 3,
+        "max_price": 295,
+        "limit": 20
+       }
+      },
+      {
+       "name": "add_to_cart",
+       "ok": true,
+       "args": {
+        "dish_id": "D2114",
+        "quantity": 1
+       }
+      },
+      {
+       "name": "preview_order",
+       "ok": true,
+       "args": {}
+      }
+     ]
+    },
+    {
+     "user": "Yes, place the order",
+     "reply": "Order placed. Your order id is **TWG-EF2602523E91561F**: 1 x Mysore Masala Dosa (Regular) from Sweet Corner 85, total ₹292. It should arrive in about 22 minutes. Ask me to track it any time.",
+     "engine": "confirmation",
+     "tools": [
+      {
+       "name": "place_order",
+       "ok": true,
+       "args": {
+        "confirmation_id": "••••"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "official-6": {
+   "title": "order from Spice House 7, whatever they recommend",
+   "prompt": "0154e223c5e7",
+   "at": "2026-12-26T21:26:20.876Z",
+   "status": "provider_failed",
+   "reason": "timeout",
+   "pass": false,
+   "scores": [],
+   "requests": [
+    {
+     "ms": 19354,
+     "ok": true,
+     "tokens": 2308
+    },
+    {
+     "ms": 18912,
+     "ok": true,
+     "tokens": 3152
+    },
+    {
+     "ms": 45001,
+     "ok": false,
+     "kind": "timeout",
+     "tokens": 0
+    }
+   ],
+   "turns": [
+    {
+     "user": "order from Spice House 7, whatever they recommend",
+     "reply": "I can't find an open restaurant called \"spice house 7\" in Bengaluru with anything that suits you. Similar names here: Chaat House 49, Spice Kitchen 79. Some well-rated dishes elsewhere that fit you:\n1. **Fruit Custard** from Desi Cafe 55: ₹100, about 53 min, rated 4.9\n2. **Pav Bhaji (Large)** from Royal Darbar 61: ₹114, about 47 min, rated 4.9\n3. **Rasmalai (Large)** from Biryani Express 31: ₹124, about 44 min, rated 4.9\nShall I add one of these, or did you mean another restaurant?",
+     "engine": "rules (model unavailable)",
+     "tools": [
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "query": "Spice House 7"
+       }
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "query": "Spice House"
+       }
+      },
+      {
+       "name": "view_cart",
+       "ok": true,
+       "args": {}
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "query": "spice house 7",
+        "include_over_budget": true,
+        "limit": 50
+       }
+      },
+      {
+       "name": "search_restaurants",
+       "ok": true,
+       "args": {
+        "limit": 20
+       }
+      }
+     ]
+    },
+    {
+     "user": "Option 1",
+     "reply": "I've added **Fruit Custard** from Desi Cafe 55: ₹100, about 53 min, rated 4.9.\n\nFrom **Desi Cafe 55**\n- 1 x Fruit Custard: ₹100\nSubtotal ₹100, delivery ₹40, service ₹5\n**Total ₹145**, arriving in about 53 min at City centre, Bengaluru.\nChecked for your nonveg diet and allergies (peanut).\n\nShall I place this order?",
+     "engine": "rules",
+     "tools": [
+      {
+       "name": "add_to_cart",
+       "ok": true,
+       "args": {
+        "dish_id": "D1354",
+        "quantity": 1
+       }
+      },
+      {
+       "name": "preview_order",
+       "ok": true,
+       "args": {}
+      }
+     ]
+    },
+    {
+     "user": "Yes, place the order",
+     "reply": "Order placed. Your order id is **TWG-AC2DBE0DBB0FF53B**: 1 x Fruit Custard from Desi Cafe 55, total ₹145. It should arrive in about 53 minutes. Ask me to track it any time.",
+     "engine": "confirmation",
+     "tools": [
+      {
+       "name": "place_order",
+       "ok": true,
+       "args": {
+        "confirmation_id": "••••"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

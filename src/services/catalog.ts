@@ -174,14 +174,76 @@ export function queryTerms(q: string): string[] {
     .filter((t) => !STOP.has(t) && t.length > 1)
     .slice(0, 8);
 }
+/**
+ * "Spicy veg dinner" names no dish. Words that describe one are read as the filter they stand for, and
+ * they only ever narrow a search. A word stays in the query when dishes are named after it ("veg
+ * biryani") and something else was asked for as well.
+ */
+const DESCRIBES: Record<
+  string,
+  { min_spice?: number; max_spice?: number; diet?: Diet; allergens?: string[]; onMenus?: true }
+> = {
+  spicy: { min_spice: 3 },
+  teekha: { min_spice: 3 },
+  tikha: { min_spice: 3 },
+  mild: { max_spice: 1 },
+  veg: { diet: 'veg', onMenus: true },
+  veggie: { diet: 'veg' },
+  vegetarian: { diet: 'veg' },
+  vegan: { diet: 'veg', allergens: ['dairy'] },
+  jain: { diet: 'jain' },
+};
+/** Words that no record can answer. Unless a menu uses them, they are left out and reported. */
+const OCCASION = new Set(
+  'dinner lunch breakfast brunch snack snacks supper tonight today now cuisine style restaurant restaurants place places option options nearby near open available popular tasty delicious top rated cheap cheapest budget affordable fast fastest quick quickest hungry light lite heavy filling comfort comforting simple fresh warm hot favourite favorite usual different another more'.split(
+    ' ',
+  ),
+);
+/** "Gluten free", "no nuts" and "without onion" name what should stay out, never what to look for. */
+const KEEP_OUT = /\b(\p{L}+)[- ]free\b|\b(?:no|without)\s+(?:any\s+)?(\p{L}+)/giu;
+
+function describe(f: SearchFilters): SearchFilters & { unusable: string[] } {
+  const unusable: string[] = [];
+  if (!f.query) return { ...f, unusable };
+  const avoid: string[] = [];
+  const query = f.query
+    .replace(/\bnon[- ]?veg(?:etarian)?\b/gi, ' ')
+    .replace(KEEP_OUT, (_all, before?: string, after?: string) => {
+      const word = (before ?? after)!.toLowerCase();
+      const known = normalizeAllergens([word]);
+      // No record says whether a dish has onion in it, so that is reported and not guessed.
+      if (!known.length || unreported(known).length) unusable.push(word);
+      else avoid.push(...known);
+      return ' ';
+    });
+  const words = queryTerms(query);
+  const dish = words.filter((t) => !Object.hasOwn(DESCRIBES, t) && !OCCASION.has(t));
+  const out = {
+    ...f,
+    unusable,
+    ...(avoid.length ? { allergens: [...(f.allergens ?? []), ...avoid] } : {}),
+    query: words
+      .filter((t) => !Object.hasOwn(DESCRIBES, t) || (dish.length && DESCRIBES[t]!.onMenus))
+      .join(' '),
+  };
+  for (const t of words) {
+    const d = Object.hasOwn(DESCRIBES, t) ? DESCRIBES[t]! : {};
+    if (d.min_spice && f.max_spice === undefined) out.min_spice ??= d.min_spice;
+    if (d.max_spice && f.min_spice === undefined) out.max_spice ??= d.max_spice;
+    if (d.diet) out.diet = out.diet ? stricterDiet(out.diet, d.diet) : d.diet;
+    if (d.allergens) out.allergens = [...(out.allergens ?? []), ...d.allergens];
+  }
+  return out;
+}
 /** Word-prefix match so "momo" finds "momos"; terms contain only letters and digits. */
 const termPattern = (t: string) => `\\m${t.length > 3 ? t.replace(/(es|s)$/, '') : t}`;
 
 /** Fixes misspelled menu words and reports words that match nothing on any menu. */
 async function resolveTerms(db: Db, query: string | undefined) {
-  const terms = query ? queryTerms(query) : [];
+  let terms = query ? queryTerms(query) : [];
   const corrected: { from: string; to: string }[] = [];
   const unmatched: string[] = [];
+  const ignored: string[] = [];
   if (terms.length) {
     const { rows } = await db.query<{ n: number }>(
       `SELECT n::int FROM unnest($1::text[]) WITH ORDINALITY AS x(t, n)
@@ -196,6 +258,10 @@ async function resolveTerms(db: Db, query: string | undefined) {
       );
       for (const { n } of rows) {
         const from = terms[n - 1]!;
+        if (OCCASION.has(from)) {
+          ignored.push(from);
+          continue;
+        }
         const to = closestWord(
           from,
           vocabulary.map((v) => v.w),
@@ -207,10 +273,12 @@ async function resolveTerms(db: Db, query: string | undefined) {
       }
     }
   }
-  return { terms, corrected, unmatched };
+  terms = terms.filter((t) => !ignored.includes(t));
+  return { terms, corrected, unmatched, ignored };
 }
 
-export async function search(db: Db, userId: string, f: SearchFilters, now = new Date()) {
+export async function search(db: Db, userId: string, asked: SearchFilters, now = new Date()) {
+  const f = describe(asked);
   const { policy, city: homeCity } = await loadPolicy(db, userId);
   const address = await deliveryPoint(db, await cartOwner(db, userId));
   let city = address.city ?? homeCity;
@@ -241,7 +309,7 @@ export async function search(db: Db, userId: string, f: SearchFilters, now = new
     .filter(({ r }) => f.include_closed || takesOrders(r, now))
     .filter(({ r }) => f.min_rating === undefined || (r.rating ?? 0) >= f.min_rating);
   const byId = new Map(near.map((x) => [x.r.id, x]));
-  const { terms, corrected, unmatched } = await resolveTerms(db, f.query);
+  const { terms, corrected, unmatched, ignored } = await resolveTerms(db, f.query);
 
   // Step 2: dishes, filtered, ranked and paginated by the database.
   const travelById = near.map((x) => travelMinutes(x.km));
@@ -339,9 +407,12 @@ export async function search(db: Db, userId: string, f: SearchFilters, now = new
       budget_including_fees: Number.isFinite(ceiling) ? rupees(ceiling) : null,
       max_price: f.max_price ?? null,
       max_eta_minutes: maxEta,
+      min_spice: f.min_spice ?? null,
+      max_spice: f.max_spice ?? null,
     },
     corrected_words: corrected,
     unmatched_words: unmatched,
+    ignored_words: [...f.unusable, ...ignored],
     hidden_matches: all[0]!.hidden as {
       diet: number;
       allergies: number;

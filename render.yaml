@@ -1,5 +1,8 @@
-# Render blueprint: one web service plus PostgreSQL. In Render: New > Blueprint, then pick this
-# repository.
+# Render blueprint: one web service plus PostgreSQL, both on the free plan. In Render: New > Blueprint,
+# then pick this repository. No payment method is needed.
+#
+# A free Render database is deleted 30 days after it was created. ZERO_COST_DEPLOYMENT.md shows how to
+# use a free database that lasts instead: drop the `databases` block and set DATABASE_URL yourself.
 databases:
   - name: twiggy-db
     plan: free
@@ -33,8 +36,13 @@ services:
         value: 'true'
       - key: EVAL_TOKEN_SECRET
         generateValue: true
-      # Optional, and only together. Without them Genie uses its built-in rules engine.
-      - key: ANTHROPIC_API_KEY
+      # Optional. Without a key Genie uses its built-in rules engine. Each of these has a free tier;
+      # see ZERO_COST_DEPLOYMENT.md. Leave a field empty to skip it.
+      - key: GENIE_LLM_PROVIDER
+        value: auto
+      - key: GROQ_API_KEY
         sync: false
-      - key: GENIE_MODEL
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
         sync: false

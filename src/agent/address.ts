@@ -13,11 +13,14 @@ export interface Destination {
 const STREET =
   '(?:road|rd|street(?! (?:food|style))|lane|nagar|layout|colony|sector|marg|chowk|avenue|enclave|vihar|apartments?|society|towers?|extension|circle|khas)\\b';
 const HOUSE = '(?:(?:flat|house|plot|door|shop|room|no|#)[ .#-]*)*[a-z]?-?\\d+[\\w/-]*,?';
+/** "4B, 12 MG Road" and "flat 7, 12 MG Road". A bare number in front could be a quantity. */
+const FLAT =
+  '(?:(?:flat|house|plot|door|shop|room|apartment|apt)[ .#-]*(?:no[ .#-]*)?[a-z]?-?\\d+[\\w/-]*|[a-z]-?\\d+|\\d+[a-z])';
 /** A number followed by one of these counts something, so it does not start an address. */
 const UNIT =
   "(?:people|persons?|guests?|friends?|of|rs|rupees|mins?|minutes|hours?|am|pm|o'?clock|baje|or|and|for|max|total|portions?|plates?|pieces?|stars?|more|less|each|x)\\b";
 /** "22 Church Street", but not "3 rolls from Food Street". */
-const NUMBERED_STREET = `${HOUSE}(?: (?!(?:from|with|in|to|at|\\d+)\\b|${UNIT})[\\p{L}'.]+,?){1,4}? ${STREET}`;
+const NUMBERED_STREET = `(?:${FLAT},? )?${HOUSE}(?: (?!(?:from|with|in|to|at|\\d+)\\b|${UNIT})[\\p{L}'.]+,?){1,4}? ${STREET}`;
 const STREETLIKE = new RegExp(
   `^(?:${HOUSE} (?!${UNIT})\\p{L}{2,}|(?:[\\p{L}\\p{N}'.#-]+,? ){1,6}?${STREET})`,
   'iu',
@@ -57,6 +60,10 @@ const SEND_FOOD_TO =
   /(?<=\b(?:deliver(?:y|ed|ing)?|send|ship|bring|drop)\b(?: [\p{L}\p{N}',&-]+){0,8}?) (?:to|at) /iu;
 const BARE = new RegExp(`(?:^|[,;.!?] *|\\b(?:to|at) )(?=${NUMBERED_STREET})`, 'iu');
 
+/** "Option 1" answers another question than the one about the address. */
+const JUST_A_PICK =
+  /^(?:the )?(?:(?:option|choice|number|item|dish|no\.?|#) ?)?\d{1,2}(?:st|nd|rd|th)?(?: (?:one|please|pls))*[.!]?$/i;
+
 const tidy = (s: string) => s.normalize('NFKC').replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim();
 
 export function findDestination(text: string, expected = false): Destination | null {
@@ -88,6 +95,7 @@ export function findDestination(text: string, expected = false): Destination | n
   // Genie has just asked for the address, so the reply is one if it could be.
   if (
     expected &&
+    !JUST_A_PICK.test(t) &&
     /\d|road|street|nagar|colony|block|sector|floor|apartment|layout|lane|park|marg/i.test(t)
   ) {
     const found = read(0);

@@ -4,6 +4,7 @@ import { type Diet, stricterDiet } from '../domain/diet.js';
 import type { CartView } from '../services/cart.js';
 import type { OrderView } from '../services/orders.js';
 import type { search } from '../services/catalog.js';
+import { REDACTED } from './brief.js';
 import {
   isConfirmation,
   type Lasting,
@@ -119,6 +120,17 @@ export interface ToolError {
 export type ToolResult<T = Record<string, unknown>> =
   { ok: true; data: T } | { ok: false; error: ToolError };
 
+/** Everything either engine may call. A tool that the MCP server gains later is not used by surprise. */
+const ALLOWED = new Set([
+  'search_restaurants',
+  'get_menu',
+  'get_profile',
+  'preview_order',
+  'place_order',
+  'track_order',
+  'cancel_order',
+  'list_orders',
+]);
 const GROUP_TOOLS = ['start_group_order', 'join_group_order', 'leave_group_order'];
 const CART_TOOLS = new Set([
   ...GROUP_TOOLS,
@@ -163,6 +175,8 @@ export class Session {
     remember_orders: boolean;
     budget: number;
   } = { cuisines: [], spice_level: null, remember_orders: true, budget: 500 };
+  /** Dishes the tools returned, which are the only ones a reply may suggest. */
+  readonly seen = new Map<string, Option>();
   private seq = 0;
   /** Captured before anything runs, so a preview made in this turn can never be placed in it. */
   private readonly pendingAtStart: GenieState['pending'];
@@ -181,6 +195,7 @@ export class Session {
     this.pendingAtStart = state.pending;
     this.stageAtStart = state.stage;
     this.startsOver = parse(userText).action === 'clear';
+    state.options.forEach((o) => this.seen.set(o.dish_id, o));
   }
 
   static async open(o: {
@@ -202,18 +217,31 @@ export class Session {
   }
   close = () => this.client.close();
   listTools = async () => (await this.client.listTools()).tools;
-  get changedCart() {
-    return this.trace.some(
-      (t) =>
-        t.ok && (CHANGES_CART.has(t.name) || t.name === 'place_order' || t.name === 'cancel_order'),
-    );
+  /** Whether anything was changed since the trace had `from` entries. */
+  changedCart(from: number) {
+    return this.trace
+      .slice(from)
+      .some(
+        (t) =>
+          t.ok &&
+          (CHANGES_CART.has(t.name) || t.name === 'place_order' || t.name === 'cancel_order'),
+      );
   }
 
   private gate(
     name: string,
-    args: Record<string, unknown>,
+    args: Record<string, unknown> | null,
   ): { args: Record<string, unknown> } | { error: ToolError } {
     const deny = (code: string, message: string) => ({ error: { code, message } });
+    if (!ALLOWED.has(name) && !CART_TOOLS.has(name))
+      return deny('UNKNOWN_TOOL', `There is no tool called "${name.slice(0, 60)}".`);
+    if (!args)
+      return deny('INVALID_INPUT', 'The arguments were not a JSON object. Send them again.');
+    if (Object.values(args).some((v) => typeof v === 'string' && REDACTED.test(v)))
+      return deny(
+        'INVALID_INPUT',
+        'That is a stand-in for something private. The address is saved already, so go on without it.',
+      );
     if (this.trace.length >= this.maxCalls)
       return deny(
         'TOOL_BUDGET_EXHAUSTED',
@@ -278,14 +306,15 @@ export class Session {
     return out;
   }
 
+  /** `rawArgs` is null when a model sent something that was not a JSON object. */
   async call<T = Record<string, unknown>>(
     name: string,
-    rawArgs: Record<string, unknown> = {},
+    rawArgs: Record<string, unknown> | null = {},
   ): Promise<ToolResult<T>> {
     const id = ++this.seq;
     const started = performance.now();
     const gated = this.gate(name, rawArgs);
-    const shown = name === 'place_order' ? { confirmation_id: '••••' } : rawArgs;
+    const shown = name === 'place_order' ? { confirmation_id: '••••' } : (rawArgs ?? {});
     this.emit({ type: 'tool', id, name, args: shown, status: 'running' });
     let result: ToolResult<T>;
     if ('error' in gated) result = { ok: false, error: gated.error };
@@ -367,11 +396,18 @@ export class Session {
           this.setStage('IDLE');
       }
     } else if (name === 'search_restaurants') {
-      this.state.options = (data as SearchResult).restaurants
-        .flatMap((x) => x.matching_dishes.map((d) => toOption(d, x.name)))
-        .slice(0, 10);
+      const found = (data as SearchResult).restaurants.flatMap((x) =>
+        x.matching_dishes.map((d) => toOption(d, x.name)),
+      );
+      found.forEach((o) => this.seen.set(o.dish_id, o));
+      this.state.options = found.slice(0, 10);
       if (this.state.stage === 'IDLE' || this.state.stage === 'ORDER_PLACED')
         this.setStage('RECOMMENDING');
+    } else if (name === 'get_menu') {
+      const m = data as { restaurant: { name: string }; items: DishView[] };
+      m.items
+        .filter((d) => d.suitable_for_you)
+        .forEach((d) => this.seen.set(d.dish_id, toOption(d, m.restaurant.name)));
     } else if (name === 'preview_order') {
       const p = data as {
         confirmation_id: string;

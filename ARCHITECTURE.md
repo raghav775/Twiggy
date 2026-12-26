@@ -18,7 +18,7 @@ flowchart TB
     DOM[Domain rules: diet, allergens, pricing,<br/>ETA, hours, lifecycle<br/>src/domain]
     SIM[Order simulator<br/>every 2 s]
   end
-  LLM[Model API<br/>optional]
+  LLM[Free model providers<br/>optional: Groq, Gemini, OpenRouter]
   DB[(PostgreSQL)]
   WEB -->|cookie| HTTP
   API -->|bearer| HTTP
@@ -119,14 +119,36 @@ The fingerprint covers dishes, quantities, notes, unit prices, fees, total and a
 1. A plain yes or no to the preview directly above is handled in code.
 2. Limits in the message (budget, time, diet, allergies) are recorded with `set_order_limits` before any engine acts.
 3. An engine plans the tool calls:
-   - **A language model** (`llm.ts`) when `ANTHROPIC_API_KEY` and `GENIE_MODEL` are set: at most 12 steps and `GENIE_MAX_TOOL_CALLS` calls.
-   - **Rules** (`rules.ts`): a deterministic planner for English and Hinglish, used when no key is set or the model fails before changing anything.
+   - **A language model** (`llm.ts`) when at least one free provider key is set: at most 12 steps and `GENIE_MAX_TOOL_CALLS` calls.
+   - **Rules** (`rules.ts`): a deterministic planner for English and Hinglish, used when no key is set or no model could answer before anything changed. It also handles picks like "option 1", where a model adds nothing.
 4. Every call goes through `Session.call`, which talks to `/mcp`, applies the gate and records the visible trace.
-5. A reply that claims an order was placed when none was is corrected before it is shown.
+5. A model's reply is checked before anyone sees it. Prices, times, ratings, dish names and order ids that no tool returned are taken out (`grounding.ts`), the bill is written by code, and a claimed order that does not exist is corrected.
 
 Limits belong to the cart. Changing restaurants keeps all of them, starting over drops only the total and the time, and a new conversation takes over what is there. What a user says about themselves ("I'm allergic to dairy", "I'm vegetarian") also outlives the order: Genie puts it back on the cart until they take it back in so many words.
 
 Conversation state (stage, limits, last options, pending confirmation) lives in PostgreSQL. The confirmation id never reaches the model.
+
+## Language models
+
+```mermaid
+flowchart LR
+  G[Genie] --> L[llm.ts<br/>plans tool calls]
+  L --> P{{LlmProvider}}
+  P --> C[chain.ts<br/>order, waits, fallback]
+  C --> Q[GroqProvider]
+  C --> M[GeminiProvider]
+  C --> O[OpenRouterProvider]
+  C -.nobody can answer.-> R[Rules engine]
+  G -.no key.-> R
+```
+
+- **One small interface.** `LlmProvider` in `src/agent/providers/types.ts` has a name, a model and `step(request)`. No vendor SDK is used. All three providers share one HTTP client (`chat-completions.ts`), and each file adds only what differs: its address, its free models and its quirks. Another provider is one more file and a line in `index.ts`.
+- **The chain.** `chain.ts` tries providers in order and can switch in the middle of a turn, because the tool results so far are ours. A provider that failed rests: until its stated reset for a quota, up to a minute for an outage, an hour for a bad key, and for good if it turns out to charge.
+- **Failures have kinds.** Rate limit, quota, timeout, network, overload, bad key, missing model, too long, refused, malformed answer, not free. Only short ones are retried, once, and a message never waits longer than `GENIE_RATE_LIMIT_WAIT_MS` for a limit.
+- **Free models only.** Each provider lists the models it accepts. Anything else is refused at start-up, and a key that turns out to be on a paid plan is no longer used.
+- **What is sent.** `toolkit.ts` offers only the tools that make sense at this moment, `brief.ts` shortens their results, and restaurant text is wrapped as untrusted. Names, emails, saved addresses and confirmation ids are left out.
+
+[MODEL_BENCHMARK.md](MODEL_BENCHMARK.md) has the measurements behind the default models and their order.
 
 ## Budget
 
@@ -152,13 +174,14 @@ Each order stores when its next step is due. The simulator claims due orders wit
 
 ## When something fails
 
-| Failure                                                | What happens                                                  |
-| ------------------------------------------------------ | ------------------------------------------------------------- |
-| The model errors or times out before changing anything | The rules engine answers the turn                             |
-| It fails after changing something                      | Genie shows the real cart and says it stopped                 |
-| A tool call fails or times out                         | The error goes back to the engine; it is not repeated blindly |
-| The server restarts during a delivery                  | Overdue steps are applied on the next read or simulator pass  |
-| The database is down                                   | `/health` returns 503, and requests get a generic error       |
+| Failure                                         | What happens                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------- |
+| A provider is out of quota, down or too slow    | The next provider with a key continues the turn               |
+| No provider can answer, and nothing was changed | The rules engine answers the turn                             |
+| None can answer after something was changed     | Genie shows the real cart and says it stopped                 |
+| A tool call fails or times out                  | The error goes back to the engine; it is not repeated blindly |
+| The server restarts during a delivery           | Overdue steps are applied on the next read or simulator pass  |
+| The database is down                            | `/health` returns 503, and requests get a generic error       |
 
 ## Deployment and scaling
 
@@ -173,7 +196,7 @@ flowchart LR
 
 One process is enough for a demonstration. All lasting state is in PostgreSQL, so more copies of either process can be added. Migrations run at start-up under a lock, so copies can start together. Move rate limits to a shared store first.
 
-A new city needs its rows and a centre point in `src/domain/geo.ts`. Another model needs an implementation of the provider interface used by `src/agent/llm.ts`. Payment would sit between confirmation and `place_order`, which is already a single transaction.
+A new city needs its rows and a centre point in `src/domain/geo.ts`. Payment would sit between confirmation and `place_order`, which is already a single transaction.
 
 ## Known trade-offs
 

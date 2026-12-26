@@ -73,6 +73,7 @@ export function Chat({
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [engine, setEngine] = useState('');
   const recognition = useRef<Recognition | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -85,6 +86,13 @@ export function Chat({
     [],
   );
   useEffect(() => void refresh().catch(() => undefined), [refresh]);
+  // Which engine answers next can change with every message, because free tiers run out.
+  useEffect(() => {
+    if (!busy)
+      void api<{ engine: string }>('GET', '/api/genie')
+        .then((s) => setEngine(s.engine))
+        .catch(() => undefined);
+  }, [busy]);
   useEffect(() => {
     // Braces matter: newer browsers return a promise here, which React would treat as a cleanup function.
     end.current?.scrollIntoView({ block: 'end' });
@@ -303,8 +311,26 @@ export function Chat({
           Send
         </button>
       </form>
+      {engine && <p className="text-dim -mt-1 pb-3 text-center text-xs">{whoAnswers(engine)}</p>}
     </div>
   );
+}
+
+const PROVIDER: Record<string, string> = {
+  groq: 'Groq',
+  gemini: 'Google Gemini',
+  openrouter: 'OpenRouter',
+};
+/** People should know when what they write goes to another company, and what does not. */
+function whoAnswers(engine: string) {
+  const at = engine.indexOf(':');
+  if (at < 0) return "Answered by Twiggy's own engine. Your messages stay with Twiggy.";
+  const model = engine
+    .slice(at + 1)
+    .replace(/^.*\//, '')
+    .replace(/:free$/, '');
+  const provider = PROVIDER[engine.slice(0, at)] ?? engine.slice(0, at);
+  return `Answered by ${model} through ${provider}, which receives your messages but not your name, email or saved address.`;
 }
 
 function Reply({
@@ -351,6 +377,11 @@ function Reply({
         />
       )}
       {order && <Placed order={order} onTrack={onTrack} />}
+      {msg.meta.engine === 'rules (model unavailable)' && (
+        <p className="text-dim text-xs">
+          The AI model could not answer just now, so Twiggy&apos;s own engine did.
+        </p>
+      )}
       {msg.error && (
         <Notice>
           {msg.error}{' '}
@@ -436,7 +467,11 @@ function Options({
           {live && (
             <button
               className="btn-soft px-4"
-              onClick={() => onSend(`I'll have the ${o.name}`)}
+              onClick={() =>
+                onSend(
+                  `I'll have the ${o.name}${options.some((x) => x !== o && x.name === o.name) ? ` from ${o.restaurant}` : ''}`,
+                )
+              }
               aria-label={`Choose ${o.name}`}
             >
               Choose

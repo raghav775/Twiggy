@@ -7,20 +7,20 @@ import { allergenLabel } from '../domain/allergens.js';
 import { mealTime } from '../domain/mealtime.js';
 import { cartOwner } from '../services/groups.js';
 import { getProfile } from '../services/auth.js';
-import { runLlm } from './llm.js';
+import { type CartView, viewCart } from '../services/cart.js';
+import { briefCart, redact } from './brief.js';
+import { type LlmResult, runLlm } from './llm.js';
 import { isConfirmation, isDecline, type Limits, parse, type Parsed } from './nlu.js';
-import { AnthropicProvider } from './providers/anthropic.js';
-import type { LlmProvider, Usage } from './providers/types.js';
-import { cartText, runRules } from './rules.js';
+import { type ChainStatus, ProviderChain, type Turn } from './providers/chain.js';
+import type { LlmProvider } from './providers/types.js';
+import { cartText, onlyPicks, placedText, runRules } from './rules.js';
 import { type GenieEvent, type GenieState, newState, Session } from './session.js';
 
-export function createProvider(c: Config): LlmProvider | null {
-  if (!c.genieModel) return null;
-  return new AnthropicProvider(c.genieModel, c.GENIE_EFFORT, {
-    apiKey: c.ANTHROPIC_API_KEY,
-    timeout: c.GENIE_TIMEOUT_MS,
-  });
-}
+/** How much of the conversation travels with each request. Free tiers count every token. */
+const HISTORY = 8;
+const HISTORY_CHARS = 500;
+/** Requests to a model in one turn. An order takes two or three. */
+const MAX_STEPS = 8;
 
 export interface TurnResult {
   reply: string;
@@ -29,15 +29,24 @@ export interface TurnResult {
 }
 
 export class Genie {
+  private readonly chain: ProviderChain | null;
   constructor(
     private readonly pool: pg.Pool,
     private readonly config: Config,
-    private readonly provider: LlmProvider | null,
+    /** In the order they are tried. With none, the rules engine answers everything. */
+    providers: LlmProvider[],
     private readonly mcpUrl: () => string,
     private readonly log: Log,
-  ) {}
-  get engine() {
-    return this.provider ? `${this.provider.name}:${this.provider.model}` : 'rules';
+  ) {
+    this.chain = providers.length
+      ? new ProviderChain(providers, log, config.GENIE_RATE_LIMIT_WAIT_MS)
+      : null;
+  }
+  /** What answers next, and why a configured provider may not. */
+  get status(): { engine: string; providers: ChainStatus[] } {
+    const providers = this.chain?.status ?? [];
+    const next = providers.find((p) => p.ready);
+    return { engine: next ? `${next.provider}:${next.model}` : 'rules', providers };
   }
 
   async create(userId: string): Promise<{ id: string }> {
@@ -106,10 +115,11 @@ export class Genie {
   ): Promise<TurnResult> {
     const history = (
       await this.pool.query(
-        'SELECT role,content FROM (SELECT * FROM conversation_messages WHERE conversation_id=$1 ORDER BY id DESC LIMIT 20) m ORDER BY id',
+        `SELECT role, content, meta->>'preview_text' AS bill, meta->'tools' AS tools
+         FROM (SELECT * FROM conversation_messages WHERE conversation_id=$1 ORDER BY id DESC LIMIT ${HISTORY}) m ORDER BY id`,
         [o.conversationId],
       )
-    ).rows;
+    ).rows as Past[];
     while (history[0]?.role === 'assistant') history.shift();
     await this.pool.query(
       `INSERT INTO conversation_messages (conversation_id,role,content) VALUES ($1,'user',$2)`,
@@ -118,10 +128,8 @@ export class Genie {
 
     if (state.pending && new Date(state.pending.expires_at) <= new Date()) state.pending = null;
     const signal = AbortSignal.any([o.signal, AbortSignal.timeout(this.config.GENIE_TIMEOUT_MS)]);
-    let streamed = '';
     const options: GenieEvent[] = [];
     const emit = (e: GenieEvent) => {
-      if (e.type === 'text') streamed += e.delta;
       if (e.type === 'options') options.push(e);
       o.emit(e);
     };
@@ -134,8 +142,9 @@ export class Genie {
       maxCalls: this.config.GENIE_MAX_TOOL_CALLS,
       signal,
     });
-    let engine = this.engine;
-    let usage: Usage | null = null;
+    let engine = 'rules';
+    const model = this.chain?.turn() ?? null;
+    let answer: LlmResult | null = null;
     let reply: string;
     try {
       const {
@@ -158,33 +167,13 @@ export class Genie {
           reply =
             "You asked me not to use past orders for suggestions, so I won't look them up. You can change that in your profile, or tell me what you would like.";
           engine = 'preferences';
-        } else if (this.provider) {
-          try {
-            const context = {
-              profile,
-              local_time: mealTime(new Date()).local,
-              order_limits: state.limits,
-              stage: state.stage,
-              last_options: state.options,
-              last_order_id: state.last_order_id,
-            };
-            reply = await runLlm(
-              this.provider,
-              s,
-              history,
-              context,
-              signal,
-              12,
-              (u) => (usage = u),
-            );
-          } catch (e) {
-            if (o.signal.aborted) throw e;
-            this.log.error({ err: e }, 'model call failed');
-            if (s.changedCart) {
-              const c = await s.call('view_cart').catch(() => null);
-              reply = `I lost my train of thought partway through, so please check before we go on. ${c?.ok ? cartText(c.data as never) : 'Your cart is shown on the right.'}`;
-            } else [reply, engine] = [await runRules(s, parsed), 'rules (model unavailable)'];
-          }
+        } else if (
+          model &&
+          !needsNoModel(s, parsed) &&
+          !(await this.isAboutNothing(s, o, parsed))
+        ) {
+          const said = await this.modelTurn(model, s, o, profile, history, parsed, signal);
+          [reply, engine, answer] = [said.reply, said.engine, said.answer];
         } else reply = await runRules(s, parsed);
       }
       // A "yes" is only ever an answer to the preview directly above it. Once the conversation
@@ -194,13 +183,7 @@ export class Genie {
         if (state.stage === 'AWAITING_CONFIRMATION') s.setStage('MODIFYING_CART');
       }
       reply = truthful(reply, s);
-      if (reply !== streamed.trim())
-        o.emit({
-          type: 'text',
-          delta: streamed
-            ? `\n\n${reply.startsWith(streamed.trim()) ? reply.slice(streamed.trim().length).trim() : reply}`
-            : reply,
-        });
+      o.emit({ type: 'text', delta: reply });
     } finally {
       await s.close().catch(() => undefined);
       await this.pool.query(
@@ -216,13 +199,154 @@ export class Genie {
       preview_text: s.previewText,
       order: s.placed,
       options: last?.type === 'options' ? last.options : null,
-      usage,
+      usage: model?.requests
+        ? {
+            provider: model.current?.name ?? null,
+            model: model.current?.model ?? null,
+            requests: model.requests,
+            input_tokens: answer?.usage.inputTokens ?? null,
+            output_tokens: answer?.usage.outputTokens ?? null,
+            cost_usd: answer?.usage.costUsd ?? null,
+            errors: model.errors,
+            removed: answer?.removed.length ?? 0,
+          }
+        : null,
     };
     await this.pool.query(
       `INSERT INTO conversation_messages (conversation_id,role,content,meta) VALUES ($1,'assistant',$2,$3)`,
       [o.conversationId, reply, JSON.stringify(meta)],
     );
     return { reply, engine, meta };
+  }
+
+  /** A turn planned by a model, or by the rules engine when no model can answer. */
+  private async modelTurn(
+    model: Turn,
+    s: Session,
+    o: { userId: string; signal: AbortSignal },
+    profile: Tastes,
+    history: Past[],
+    parsed: Parsed,
+    signal: AbortSignal,
+  ): Promise<{ reply: string; engine: string; answer: LlmResult | null }> {
+    if (parsed.address) {
+      // Set in code, so that the bill has the address and the provider does not.
+      const r = await s.call<CartView>('set_delivery_address', { line: parsed.address });
+      if (!r.ok) return { reply: r.error.message, engine: 'rules', answer: null };
+      s.notes.add(`I'll deliver to ${r.data.delivery_address.line}.`);
+    }
+    // Saving limits and the address counts as a change. Only what the model does matters below.
+    const before = s.trace.length;
+    // "Order 10 dosas" may be answered with suggestions. Picking one is handled in code and needs the 10.
+    if (parsed.action === 'order' && parsed.terms.length) s.state.wanted = parsed.quantity;
+    try {
+      const answer = await this.askModel(model, s, o.userId, profile, history, parsed, signal);
+      if (s.trace.slice(before).some((t) => t.ok && t.name === 'add_to_cart'))
+        s.state.wanted = null;
+      // The next message is then read as an address, and goes on with what was asked for before it.
+      const choosing = s.state.stage === 'RECOMMENDING' && s.state.options.length > 0;
+      const asksWhere =
+        !choosing &&
+        !s.cart?.items.length &&
+        /\b(?:address|street)\b/i.test(answer.reply) &&
+        answer.reply.includes('?');
+      s.state.asked = asksWhere ? 'address' : null;
+      const engine = `${model.current!.name}:${model.current!.model}`;
+      if (answer.removed.length)
+        this.log.warn({ engine, removed: answer.removed }, 'unsupported statements removed');
+      return { reply: [...s.notes, answer.reply].join(' '), engine, answer };
+    } catch (e) {
+      if (o.signal.aborted) throw e;
+      this.log.error({ err: e }, 'no model could answer');
+      const engine = 'rules (model unavailable)';
+      if (!s.changedCart(before)) return { reply: await runRules(s, parsed), engine, answer: null };
+      const c = await s.call<CartView>('view_cart').catch(() => null);
+      const reply = `I lost my train of thought partway through, so please check before we go on. ${c?.ok ? cartText(c.data) : 'Your cart is shown on the right.'}`;
+      return { reply, engine, answer: null };
+    }
+  }
+
+  /**
+   * "Make it two" with nothing in the cart and nothing suggested. A model was once so keen to help that
+   * it picked a dish itself, so the question back is asked in code.
+   */
+  private async isAboutNothing(s: Session, o: { userId: string }, p: Parsed): Promise<boolean> {
+    if (p.action !== 'set_quantity' && p.action !== 'remove') return false;
+    if (p.terms.length || p.category || s.state.options.length) return false;
+    return !(await viewCart(this.pool, o.userId)).items.length;
+  }
+
+  /**
+   * Free tiers may keep what they are sent, so a model gets the city but not the street, and neither
+   * names nor contact details.
+   */
+  private async askModel(
+    model: Turn,
+    s: Session,
+    userId: string,
+    profile: Tastes,
+    history: Past[],
+    parsed: Parsed,
+    signal: AbortSignal,
+  ): Promise<LlmResult> {
+    const { state } = s;
+    const cart = await viewCart(this.pool, userId);
+    s.cart = cart;
+    const addresses = [
+      profile.address?.line,
+      cart.delivery_address.line,
+      parse(s.userText, state.asked === 'address').address,
+    ];
+    const clean = (text: string) =>
+      redact(
+        text,
+        addresses.filter((a) => a != null),
+      );
+    const said = clean(s.userText);
+    const context = {
+      profile: {
+        city: profile.city,
+        diet: profile.diet,
+        allergens: profile.allergens,
+        budget: profile.budget,
+        cuisines: profile.cuisines,
+        spice_level: profile.spice_level,
+        remember_orders: profile.remember_orders,
+      },
+      local_time: mealTime(new Date()).local,
+      order_limits: state.limits,
+      cart: briefCart(cart),
+      ...(state.stage === 'RECOMMENDING' && state.options.length
+        ? {
+            suggested: state.options.map((x, i) => ({
+              n: i + 1,
+              dish_id: x.dish_id,
+              name: x.name,
+              restaurant: x.restaurant,
+              price: x.price,
+              spice: x.spice_level,
+            })),
+          }
+        : {}),
+      ...(state.pending ? { bill_awaiting_yes: true } : {}),
+      ...(state.last_order_id ? { last_order_id: state.last_order_id } : {}),
+      ...(s.notes.size ? { already_told_user: [...s.notes].map(clean) } : {}),
+    };
+    return runLlm(model, s, {
+      history: history.map((m) => ({
+        role: m.role,
+        content: clean(forHistory(m)),
+        did: (m.tools ?? []).filter((t) => t.ok && !READS.test(t.name)).map((t) => t.name),
+      })),
+      wantsChange: ['set_quantity', 'swap', 'remove', 'clear', 'add'].includes(parsed.action),
+      wantsFood: parsed.action === 'order' || parsed.action === 'recommend',
+      context,
+      text: /^\W*\[saved address\]\W*$/.test(said)
+        ? '(The user gave the delivery address. It is saved. Go on with what they asked for before.)'
+        : said,
+      signal,
+      maxSteps: MAX_STEPS,
+    });
   }
 
   /** A plain yes or no to a preview is handled in code, whichever engine is configured. */
@@ -237,8 +361,7 @@ export class Genie {
     if (!isConfirmation(s.userText, s.state.pending?.total)) return null;
     const r = await s.call('place_order');
     if (r.ok && s.placed) {
-      const o = s.placed;
-      return `Order placed. Your order id is **${o.order_id}**: ${o.items.map((i) => `${i.quantity} x ${i.name}`).join(', ')} from ${o.restaurant.name}, total ₹${o.total.toLocaleString('en-IN')}. It should arrive in about ${o.eta_minutes} minutes. Ask me to track it any time.`;
+      return placedText(s.placed);
     }
     if (r.ok) return null;
     if (r.error.code === 'NEEDS_HIGH_VALUE_CONFIRMATION') {
@@ -347,16 +470,65 @@ export class Genie {
   }
 }
 
+type Tastes = Omit<Awaited<ReturnType<typeof getProfile>>, 'user_id' | 'email' | 'status'>;
+interface Past {
+  role: 'user' | 'assistant';
+  content: string;
+  bill: string | null;
+  tools: { name: string; ok: boolean }[] | null;
+}
+const READS = /^(?:search|get|view|list|track)_/;
+/** An earlier message, short enough to send along. The current cart travels separately. */
+function forHistory(m: Past): string {
+  // What was said above a bill is enough: the bill itself is out of date by now.
+  const at = m.bill ? m.content.indexOf(m.bill) : -1;
+  let text = at < 0 ? m.content : m.content.slice(0, at).trim();
+  const address = m.role === 'user' ? parse(m.content).address : null;
+  text = redact(text, address ? [address] : [])
+    .replace(/(arriving in about \d+ min) at .*/g, '$1.')
+    .replace(/((?:deliver|go) to) .*?\.(?=\s|$)/g, '$1 the saved address.');
+  return text.length > HISTORY_CHARS ? `${text.slice(0, HISTORY_CHARS)}…` : text;
+}
+
+/**
+ * Turns that code answers exactly, so that no model is asked: a tap on a suggestion, an address for
+ * the cart, an invite code, and what a dish contains, which must come from the restaurant's record
+ * alone. An address that a model asked for before adding anything is only half of the request.
+ */
+function needsNoModel(s: Session, p: Parsed): boolean {
+  if (p.action === 'address') return s.state.asked !== 'address';
+  if (p.action === 'group_join' || onlyPicks(s, p)) return true;
+  const something = ['RECOMMENDING', 'MODIFYING_CART', 'AWAITING_CONFIRMATION'];
+  return p.action === 'about' && something.includes(s.state.stage);
+}
+
 const merge = (a: string[] | undefined, b: string[] | undefined) =>
   [...new Set([...(a ?? []), ...(b ?? [])])].sort();
 
-/** A reply may only claim an order was placed when one really was. */
+/** What a reply may only claim when it really happened, and the tools that make it true. */
+const CLAIMS: { says: RegExp; needs: string[]; correction: string }[] = [
+  {
+    says: /\border\b[^.!?\n]{0,40}\b(?:has been|is|was|successfully)\s+(?:now\s+)?(?:successfully\s+)?placed\b|\bI(?:'ve| have)? placed (?:your|the) order\b|\border placed\b/i,
+    // Talking about an earlier order that was just looked up is fine.
+    needs: ['place_order', 'track_order', 'list_orders', 'cancel_order'],
+    correction:
+      'no new order was placed in this step.** Nothing is ordered until you confirm a preview.',
+  },
+  {
+    says: /\border\b[^.!?\n]{0,40}\b(?:has been|is|was)\s+(?:now\s+)?(?:successfully\s+)?cancell?ed\b|\bI(?:'ve| have)? cancell?ed\b/i,
+    needs: ['cancel_order', 'track_order', 'list_orders'],
+    correction: 'no order was cancelled in this step.**',
+  },
+  {
+    says: /\bI(?:'ve| have)? (?:just |now )?(?:added|removed|swapped|replaced)\b/i,
+    needs: ['add_to_cart', 'update_cart_item', 'clear_cart', 'leave_group_order'],
+    correction: 'your cart was not changed in this step.**',
+  },
+];
+
 export function truthful(reply: string, s: Pick<Session, 'placed' | 'trace'>): string {
-  // Talking about an earlier order that was just looked up is fine.
-  if (s.trace.some((t) => t.ok && ['track_order', 'list_orders', 'cancel_order'].includes(t.name)))
-    return reply;
-  const claims =
-    /\border\b[^.!?\n]{0,40}\b(?:has been|is|was|successfully)\s+(?:now\s+)?(?:successfully\s+)?placed\b|\bI(?:'ve| have)? placed (?:your|the) order\b|\border placed\b/i;
-  if (s.placed || !claims.test(reply)) return reply;
-  return `${reply}\n\n**Correction: no new order was placed in this step.** Nothing is ordered until you confirm a preview.`;
+  const wrong = CLAIMS.filter(
+    (c) => c.says.test(reply) && !s.trace.some((t) => t.ok && c.needs.includes(t.name)),
+  );
+  return [reply, ...wrong.map((c) => `**Correction: ${c.correction}`)].join('\n\n');
 }

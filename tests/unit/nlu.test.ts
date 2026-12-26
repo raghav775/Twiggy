@@ -174,6 +174,61 @@ describe('request parsing', () => {
   });
 });
 
+describe('what a dish must not contain, however it is said', () => {
+  it.each<[string, string[]]>([
+    ['nothing with egg', ['egg']],
+    ['nothing containing dairy please', ['dairy']],
+    ['keep nuts out of it', ['peanut', 'tree_nut']],
+    ['hold the peanuts', ['peanut']],
+    ["make sure it doesn't contain dairy", ['dairy']],
+    ['it should not contain egg', ['egg']],
+    ["anything that doesn't have gluten", ['gluten']],
+  ])('%s', (text, allergens) => expect(parse(text).limits.allergens).toEqual(allergens));
+  it.each([
+    'do you not have paneer?',
+    "you don't have paneer?",
+    "I don't have cash",
+    "I don't have any allergies",
+    'please do not take long',
+    'hold on a minute',
+  ])('rules nothing out: %s', (text) =>
+    expect(parse(text)).toMatchObject({ limits: {}, lasting: {}, avoid: [] }),
+  );
+  it.each(["I can't have spicy food", "my kids don't like spicy food", "I don't want spicy food"])(
+    'asks for mild food: %s',
+    (text) => expect(parse(text).limits).toEqual({ maxSpice: 1 }),
+  );
+});
+
+describe('changing or keeping an order', () => {
+  it.each(['cancel it', 'I changed my mind, cancel it', 'actually no, cancel', 'cancel my order'])(
+    'cancels: %s',
+    (text) => expect(parse(text).action).toBe('cancel_order'),
+  );
+  it.each([
+    "don't cancel it",
+    "please don't cancel my order",
+    'can I cancel?',
+    'can I still cancel',
+  ])('cancels nothing: %s', (text) => expect(parse(text).action).toBe('track'));
+  it('hears the rest of the message after "don\'t cancel"', () =>
+    expect(parse("don't cancel, just make it two")).toMatchObject({
+      action: 'set_quantity',
+      quantity: 2,
+    }));
+  it.each(['you choose', 'surprise me', 'any is fine', 'you pick one for me', 'up to you'])(
+    'leaves the choice to Genie: %s',
+    (text) => expect(parse(text)).toMatchObject({ pick: 1, terms: [] }),
+  );
+  it('reads a quantity at the end of a swap', () =>
+    expect(parse('swap it for an idli sambar from there, just one')).toMatchObject({
+      action: 'swap',
+      terms: ['idli', 'sambar'],
+      quantity: 1,
+      from: null,
+    }));
+});
+
 describe('what holds for the person, and what is taken back', () => {
   it.each<[string, object]>([
     ["I'm vegetarian and allergic to peanuts", { diet: 'veg', allergens: ['peanut'] }],
@@ -181,6 +236,23 @@ describe('what holds for the person, and what is taken back', () => {
     ['I have a dairy allergy. chole please', { allergens: ['dairy'] }],
     ['veg biryani without cheese', {}],
     ['a vegan dish please', {}],
+    ["I can't have dairy, it makes me ill", { allergens: ['dairy'] }],
+    ['I can\u2019t eat gluten', { allergens: ['gluten'] }],
+    ["I'm celiac", { allergens: ['gluten'] }],
+    ['I have coeliac disease, suggest dinner', { allergens: ['gluten'] }],
+    ['dairy makes me sick', { allergens: ['dairy'] }],
+    ['prawns give me hives', { allergens: ['shellfish'] }],
+    ['milk upsets my stomach', { allergens: ['dairy'] }],
+    ["eggs don't agree with me", { allergens: ['egg'] }],
+    ['I react badly to shellfish', { allergens: ['shellfish'] }],
+    ["I'll die if I eat peanuts", { allergens: ['peanut'] }],
+    ["I'm not allowed to eat gluten", { allergens: ['gluten'] }],
+    ["my son can't have nuts", { allergens: ['peanut', 'tree_nut'] }],
+    ['severe nut allergy', { allergens: ['peanut', 'tree_nut'] }],
+    ['allergic: peanuts, dairy', { allergens: ['dairy', 'peanut'] }],
+    ['you can have dairy in it', {}],
+    ["don't you have milk?", {}],
+    ['I can have nuts', {}],
   ])('%s', (text, lasting) => expect(parse(text).lasting).toEqual(lasting));
   it.each<[string, string[], boolean]>([
     ["I'm not allergic to dairy", ['dairy'], false],
@@ -223,4 +295,16 @@ describe('what holds for the person, and what is taken back', () => {
   ])('is a question about the suggestions: %s', (text) =>
     expect(parse(text)).toMatchObject({ action: 'about', limits: {}, terms: [] }),
   );
+});
+
+it('does not take a pick for the address it asked for', () => {
+  for (const s of ['Option 1', '2', 'the 2nd one', '#3 please'])
+    expect(parse(s, true).address, s).toBeNull();
+  expect(parse('4B, 12 MG Road', true).address).toBe('4B, 12 MG Road');
+  expect(parse('Tower 3, floor 2', true).address).toBe('Tower 3, floor 2');
+  expect(parse('2 chole to flat 7, 12 MG Road')).toMatchObject({
+    address: 'flat 7, 12 MG Road',
+    quantity: 2,
+  });
+  expect(parse('get me 3 chole, 12 MG Road')).toMatchObject({ address: '12 MG Road', quantity: 3 });
 });

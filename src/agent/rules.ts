@@ -93,7 +93,7 @@ async function answer(s: Session, p: Parsed): Promise<string> {
     }
     const c = await s.call<CartView>('view_cart');
     if (c.ok && c.data.items.length)
-      return preview(s, 'Here is the order as it stands, so you can check it first.');
+      return showBill(s, 'Here is the order as it stands, so you can check it first.');
     return 'There is nothing waiting for a yes. What would you like to eat?';
   }
 
@@ -133,10 +133,10 @@ async function answer(s: Session, p: Parsed): Promise<string> {
     }
     case 'take_back': {
       const c = await s.call<CartView>('view_cart');
-      return c.ok && c.data.items.length ? preview(s, '') : 'What would you like to eat?';
+      return c.ok && c.data.items.length ? showBill(s, '') : 'What would you like to eat?';
     }
     case 'preview':
-      return preview(s, '');
+      return showBill(s, '');
     case 'track':
       return track(s);
     case 'cancel_order':
@@ -149,7 +149,7 @@ async function answer(s: Session, p: Parsed): Promise<string> {
       const r = await s.call<CartView>('set_delivery_address', { line: p.address });
       if (!r.ok) return r.error.message;
       return r.data.items.length
-        ? preview(s, `I'll deliver to ${r.data.delivery_address.line}.`)
+        ? showBill(s, `I'll deliver to ${r.data.delivery_address.line}.`)
         : `Done. This order will go to ${r.data.delivery_address.line}.`;
     }
     case 'group_start': {
@@ -194,7 +194,7 @@ async function answer(s: Session, p: Parsed): Promise<string> {
         const c = await s.call<CartView>('view_cart');
         const mine = c.ok ? c.data.items.filter((i) => i.yours).map((i) => i.name) : [];
         if (mine.length)
-          return preview(
+          return showBill(
             s,
             `${mine.join(' and ')} ${mine.length > 1 ? 'are' : 'is'} already in your cart. For a different dish, tell me its name.`,
           );
@@ -234,6 +234,25 @@ function filters(s: Session): Record<string, unknown> {
   };
 }
 
+/**
+ * True when the message only picks one of the suggestions on the screen: "the second one", "option 2",
+ * or a tap on a card. That needs no language model.
+ */
+export function onlyPicks(s: Session, p: Parsed): boolean {
+  if (s.state.stage !== 'RECOMMENDING' || !s.state.options.length) return false;
+  if (p.pick !== null)
+    return !p.terms.length && !p.address && !p.avoid.length && !Object.keys(p.limits).length;
+  const said = norm(s.userText)
+    .replace(
+      /^(?:i'?ll have|i'?ll take|i want|give me|get me|add|choose|let'?s go with) (?:the )?/,
+      '',
+    )
+    .replace(/(?: please)?[ .!]*$/, '');
+  return s.state.options.some((o) =>
+    [norm(o.name), norm(`${o.name} from ${o.restaurant}`)].includes(said),
+  );
+}
+
 /** Resolves "the second one", "the chole" or a tapped suggestion against what was last shown. */
 function pickOption(s: Session, p: Parsed): Option | null {
   const opts = s.state.options;
@@ -241,8 +260,26 @@ function pickOption(s: Session, p: Parsed): Option | null {
   if (p.pick !== null) return opts.at(p.pick < 0 ? p.pick : p.pick - 1) ?? null;
   if (p.action === 'recommend') return null;
   const t = norm(s.userText);
+  // "The cheapest of those" picks among what was just shown.
+  const by =
+    p.sort === 'price' || p.relative === 'cheaper'
+      ? (o: Option) => o.price
+      : p.sort === 'eta' || p.relative === 'faster'
+        ? (o: Option) => o.eta_minutes
+        : p.sort === 'rating'
+          ? (o: Option) => -(o.rating ?? 0)
+          : null;
+  if (
+    by &&
+    !p.terms.length &&
+    /\bof (?:those|them|these|the (?:two|three|four|five|lot))\b|\bthe \w+ one\b/.test(t)
+  )
+    return [...opts].sort((a, b) => by(a) - by(b))[0]!;
   const exact = opts.filter((o) => t.includes(norm(o.name)));
-  if (exact.length) return exact.sort((a, b) => b.name.length - a.name.length)[0]!;
+  // Two places can serve a dish of the same name, so the one that was named goes first.
+  const place = (o: Option) => (t.includes(norm(o.restaurant)) ? 1 : 0);
+  if (exact.length)
+    return exact.sort((a, b) => b.name.length - a.name.length || place(b) - place(a))[0]!;
   if (!p.terms.length || Object.keys(p.limits).length) return null;
   const hits = opts.filter((o) => matches(`${o.name} ${o.restaurant}`, p.terms) === p.terms.length);
   return hits.length === 1 ? hits[0]! : null;
@@ -502,7 +539,8 @@ function byTaste(s: Session, p: Parsed) {
     d.spice_level !== null && Math.abs(d.spice_level - usual) <= 1 ? 1 : 0;
   return (a: { d: DishView }, b: { d: DishView }) => score(b.d) - score(a.d) || base(a, b);
 }
-const listText = (o: Option[]) => o.map((x, i) => `${i + 1}. ${describe(x)}`).join('\n');
+export const optionLine = (o: Option, n: number) => `${n}. ${describe(o)}`;
+const listText = (o: Option[]) => o.map((x, i) => optionLine(x, i + 1)).join('\n');
 function rank(p: Parsed) {
   const name = (d: DishView) => matches(d.name, p.terms);
   return ({ d: a }: { d: DishView }, { d: b }: { d: DishView }) =>
@@ -572,9 +610,14 @@ async function nothingFound(
   const why: string[] = [];
   const silent = unreported(c?.allergens ?? []);
   if (silent.length) return unreportedText(silent);
-  if (hidden?.allergies)
+  // "Every" is only true when nothing else was hidden for another reason.
+  if (hidden?.allergies && !hidden.budget && !hidden.other_limits)
     why.push(
       `Every ${p.terms.length ? `${what} dish` : what}${where} contains, or may contain, something you are allergic to (${allergies}), so I won't add one.`,
+    );
+  else if (hidden?.allergies)
+    why.push(
+      `The ${what} dishes${where} contain, or may contain, something you are allergic to (${allergies}), or don't fit your other limits.`,
     );
   else if (hidden?.diet) why.push(`The ${what} dishes${where} don't fit your ${c?.diet} diet.`);
   else if (l.max_total && (hidden?.budget || hidden?.other_limits))
@@ -646,7 +689,7 @@ async function addAndPreview(
   }
   s.state.focus = o.dish_id;
   s.state.wanted = null;
-  return preview(s, `I've added ${quantity > 1 ? `${quantity} x ` : ''}${describe(o)}.`, after);
+  return showBill(s, `I've added ${quantity > 1 ? `${quantity} x ` : ''}${describe(o)}.`, after);
 }
 
 /** In someone else's group, with dishes in the cart that are not this user's to remove. */
@@ -789,7 +832,7 @@ async function edit(s: Session, p: Parsed): Promise<string> {
   if (quantity) s.state.focus = line.dish_id;
   if (!r.data.items.length)
     return `I've removed ${line.name}. Your cart is empty now. What would you like instead?`;
-  return preview(s, quantity ? `${line.name} is now ${quantity}.` : `I've removed ${line.name}.`);
+  return showBill(s, quantity ? `${line.name} is now ${quantity}.` : `I've removed ${line.name}.`);
 }
 
 async function swap(s: Session, p: Parsed): Promise<string> {
@@ -834,9 +877,10 @@ async function replaceLine(
   const limit =
     cart.limits.max_total ?? (cart.over_budget_by > 0 ? cart.total : cart.limits.budget);
   const room = limit - (spent(cart) - line.item_total);
+  const quantity = p.action === 'swap' ? (p.quantity ?? line.quantity) : line.quantity;
   const affordable = c.filter(
     (d) =>
-      d.price * line.quantity <= room &&
+      d.price * quantity <= room &&
       (!cart.limits.max_eta_minutes || d.eta_minutes <= cart.limits.max_eta_minutes),
   );
   if (!affordable.length) {
@@ -851,7 +895,7 @@ async function replaceLine(
     const { max_price: _m, ...taste } = base;
     return `${kept} ${await find(
       s,
-      { ...like, quantity: line.quantity, action: 'order', from: null },
+      { ...like, quantity, action: 'order', from: null },
       {
         ...taste,
         ...(p.relative === 'cheaper' ? { max_price: line.unit_price - 1 } : {}),
@@ -864,7 +908,7 @@ async function replaceLine(
   const next = affordable[0]!;
   const gone = await s.call('update_cart_item', { item_id: line.item_id, quantity: 0 });
   if (!gone.ok) return gone.error.message;
-  const added = await s.call('add_to_cart', { dish_id: next.dish_id, quantity: line.quantity });
+  const added = await s.call('add_to_cart', { dish_id: next.dish_id, quantity });
   if (!added.ok) {
     await s.call('add_to_cart', {
       dish_id: line.dish_id,
@@ -874,32 +918,60 @@ async function replaceLine(
     return `I couldn't make that swap, so ${line.name} is still in your cart. ${added.error.message}`;
   }
   s.state.focus = next.dish_id;
-  return preview(s, `${lead} ${describe(toOption(next, cart.restaurant!.name))}.`);
+  return showBill(
+    s,
+    `${lead} ${quantity === line.quantity ? '' : `${quantity} x `}${describe(toOption(next, cart.restaurant!.name))}.`,
+  );
 }
 
 /** "Actually, keep it under 250": limits are already recorded, so fix whatever they broke. */
 async function refine(s: Session, p: Parsed): Promise<string> {
+  if (p.relative && s.state.stage === 'RECOMMENDING' && s.state.options.length)
+    return compare(s, p);
   const c = await s.call<CartView>('view_cart');
   if (!c.ok) return c.error.message;
   // With nothing in the cart, a new limit continues the last search.
-  if (!c.data.items.length) return find(s, { ...p, ...s.state.search, action: 'order' });
+  // On its own it asks for nothing yet: "I can't have dairy" must not put a dish in the cart.
+  if (!c.data.items.length)
+    return find(s, { ...p, ...s.state.search, action: s.state.search ? 'order' : 'recommend' });
   const silent = unreported(c.data.limits.allergens);
   if (silent.length)
     return `${unreportedText(silent)} That includes the ${c.data.items.map((i) => i.name).join(', ')} in your cart, so I won't order it.`;
   const taste =
     p.limits.minSpice !== undefined || p.limits.maxSpice !== undefined || p.relative !== null;
   const mine = c.data.items.filter((i) => i.yours);
-  if (!mine.length) return preview(s, 'Noted for the dishes you add.');
+  if (!mine.length) return showBill(s, 'Noted for the dishes you add.');
   const line = resolveLine(s, c.data, []);
   const broken = mine.filter(
     (i) =>
       c.data.validation.issues.some((x) => x.dish_id === i.dish_id) || matches(i.name, p.avoid) > 0,
   );
-  if (c.data.validation.ok && !taste && !broken.length) return preview(s, 'That already fits.');
+  if (c.data.validation.ok && !taste && !broken.length) return showBill(s, 'That already fits.');
   const target =
     broken[0] ??
     (typeof line === 'string' ? [...mine].sort((a, b) => b.item_total - a.item_total)[0]! : line);
   return replaceLine(s, c.data, target, p, `To fit that, I replaced ${target.name} with`);
+}
+
+/** "Anything cheaper?" about suggestions: more of the same that beat every one of them. */
+async function compare(s: Session, p: Parsed): Promise<string> {
+  const shown = s.state.options;
+  const least = (f: (o: Option) => number) => Math.min(...shown.map(f));
+  const beat: Record<NonNullable<Parsed['relative']>, Record<string, unknown>> = {
+    cheaper: { max_price: least((o) => o.price) - 1, sort: 'price' },
+    faster: { max_eta_minutes: Math.max(1, least((o) => o.eta_minutes) - 1), sort: 'eta' },
+    less_spicy: { max_spice: Math.max(0, least((o) => o.spice_level ?? 1) - 1) },
+    more_spicy: { min_spice: Math.min(5, Math.max(...shown.map((o) => o.spice_level ?? 0)) + 1) },
+  };
+  const last = s.state.search;
+  const reply = await find(
+    s,
+    { ...p, ...last, quantity: p.quantity ?? last?.quantity ?? null, action: 'recommend' },
+    beat[p.relative!],
+  );
+  return s.state.options.some((o) => !shown.includes(o))
+    ? reply
+    : `Those are the ${p.relative === 'cheaper' ? 'cheapest' : p.relative === 'faster' ? 'fastest' : p.relative === 'less_spicy' ? 'mildest' : 'spiciest'} I have that fit.\n${reply}`;
 }
 
 async function usual(s: Session, p: Parsed): Promise<string> {
@@ -934,7 +1006,7 @@ async function usual(s: Session, p: Parsed): Promise<string> {
   if (skipped.length === best.items.length)
     return `I couldn't repeat that order. ${skipped.join(' ')}`;
   const lead = `Based on ${times > 1 ? `${times} past orders` : 'your past order'} from ${best.restaurant.name}: ${best.items.map((i) => `${i.quantity} x ${i.name}`).join(', ')}.`;
-  return preview(
+  return showBill(
     s,
     `${lead}${skipped.length ? ` I left something out: ${skipped.join(' ')}` : ''}`,
   );
@@ -959,7 +1031,10 @@ async function about(s: Session, p: Parsed): Promise<string> {
     return `${p.limits.allergens ? `I'll keep ${p.limits.allergens.map(allergenLabel).join(' and ')} out of this order. ` : ''}Which dish do you mean?`;
   const line = resolveLine(s, c.data, p.terms);
   if (typeof line === 'string') return line;
-  return preview(s, `${facts(line)}${line.jain_friendly ? ' It is Jain-friendly.' : ''} ${caveat}`);
+  return showBill(
+    s,
+    `${facts(line)}${line.jain_friendly ? ' It is Jain-friendly.' : ''} ${caveat}`,
+  );
 }
 
 async function latestOrder(s: Session): Promise<OrderView | string> {
@@ -977,7 +1052,7 @@ async function track(s: Session): Promise<string> {
     /\b(go through|placed|confirmed|ordered|work)\b/.test(norm(s.userText))
   ) {
     const c = await s.call<CartView>('view_cart');
-    if (c.ok && c.data.items.length) return preview(s, 'No, nothing has been ordered yet.');
+    if (c.ok && c.data.items.length) return showBill(s, 'No, nothing has been ordered yet.');
   }
   const o = await latestOrder(s);
   if (typeof o === 'string') return o;
@@ -997,6 +1072,9 @@ async function cancel(s: Session): Promise<string> {
   const r = await s.call<OrderView>('cancel_order', { order_id: o.order_id });
   return r.ok ? `Order ${o.order_id} from ${o.restaurant.name} is cancelled.` : r.error.message;
 }
+
+export const placedText = (o: OrderView) =>
+  `Order placed. Your order id is **${o.order_id}**: ${o.items.map((i) => `${i.quantity} x ${i.name}`).join(', ')} from ${o.restaurant.name}, total ${rs(o.total)}. It should arrive in about ${o.eta_minutes} minutes. Ask me to track it any time.`;
 
 export function cartText(c: CartView): string {
   if (!c.items.length) return 'Your cart is empty. What would you like to eat?';
@@ -1024,13 +1102,17 @@ export function previewText(c: CartView): string {
   return `${cartText(c)}${over}\nChecked for your ${c.limits.diet} diet${a.length ? ` and allergies (${a.join(', ').replace(/_/g, ' ')})` : ''}.`;
 }
 
-async function preview(s: Session, lead: string, after = ''): Promise<string> {
+/** Previews the cart and writes the bill out from the server's answer, whichever engine asked. */
+export async function showBill(s: Session, lead: string, after = ''): Promise<string> {
   const hostReviews = (c: CartView) =>
     [lead, cartText(c), `${c.group?.host ?? 'The host'} will review and place this group order.`]
       .filter(Boolean)
       .join('\n\n');
   if (s.cart?.group?.role === 'member') return hostReviews(s.cart);
-  const r = await s.call<{ preview: CartView }>('preview_order');
+  // A model may have asked for the preview already. Asking again would only replace it.
+  const r = s.preview
+    ? { ok: true as const, data: s.preview }
+    : await s.call<{ preview: CartView }>('preview_order');
   if (!r.ok && r.error.code === 'GROUP_HOST_ONLY') {
     const c = await s.call<CartView>('view_cart');
     if (c.ok) return hostReviews(c.data);
