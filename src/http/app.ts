@@ -193,8 +193,22 @@ export async function buildApp(
     });
     reply.hijack();
     // The cast works around an exactOptionalPropertyTypes mismatch inside the SDK's own types.
-    await server.connect(transport as Parameters<typeof server.connect>[0]);
-    await transport.handleRequest(req.raw, reply.raw, req.body);
+    try {
+      await server.connect(transport as Parameters<typeof server.connect>[0]);
+      await transport.handleRequest(req.raw, reply.raw, req.body);
+    } catch (err) {
+      // The reply no longer belongs to Fastify, so without this the client would wait for ever.
+      req.log.error({ err }, 'MCP request failed');
+      if (!reply.raw.headersSent)
+        reply.raw.writeHead(500, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            error: { code: -32603, message: 'Something went wrong. Please try again.' },
+            id: null,
+          }),
+        );
+      else reply.raw.end();
+    }
   });
   for (const method of ['GET', 'DELETE'] as const) {
     app.route({
@@ -316,7 +330,7 @@ export async function buildApp(
     });
 
     r.get('/api/cart', async (req) => cart.viewCart(pool, uid(req)));
-    r.delete('/api/cart', async (req) => cart.clearCart(pool, uid(req)));
+    r.delete('/api/cart', async (req) => cart.clearCart(pool, uid(req), true));
     r.post('/api/cart/items', async (req) =>
       cart.addToCart(pool, uid(req), z.object(AddInput).strict().parse(req.body)),
     );

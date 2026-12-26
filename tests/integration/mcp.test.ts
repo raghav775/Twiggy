@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startServer, type Loose, type Server } from '../helpers.js';
 
 let s: Server;
@@ -58,6 +59,20 @@ describe('protocol', () => {
     expect(r.error).toBeTruthy();
     expect(JSON.stringify(r)).not.toMatch(/at .*\.ts|SELECT|node_modules/);
   });
+  it('answers with a plain error when the MCP library itself fails', async () => {
+    const token = await s.evalToken();
+    const broken = vi
+      .spyOn(StreamableHTTPServerTransport.prototype, 'handleRequest')
+      .mockRejectedValueOnce(new Error('secret detail'));
+    const r = await s.api('POST', '/mcp', {
+      token,
+      body: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    });
+    broken.mockRestore();
+    expect(r.status).toBe(500);
+    expect(r.body.error.code).toBe(-32603);
+    expect(JSON.stringify(r.body)).not.toContain('secret');
+  });
   it('rejects unknown tools and unparseable bodies cleanly', async () => {
     const u = await s.user();
     expect((await u.call('drop_tables')).error).toBeTruthy();
@@ -107,6 +122,21 @@ describe('confirmation boundary', () => {
   const place = (u: { call: Loose }, confirmation_id: string, extra = {}) =>
     u.call('place_order', { confirmation_id, ...extra });
 
+  it('keeps the limits when the cart is emptied; starting over drops only money and time', async () => {
+    const u = await s.user();
+    const limits = { max_total: 500, max_eta_minutes: 90, diet: 'veg', allergens: ['dairy'] };
+    await u.call('set_order_limits', limits);
+    await u.call('add_to_cart', { dish_id: 'd-chole' });
+    const emptied = await u.call('clear_cart');
+    expect(emptied.items).toEqual([]);
+    expect(emptied.limits).toMatchObject(limits);
+    expect((await u.call('clear_cart', { start_over: true })).limits).toMatchObject({
+      max_total: null,
+      max_eta_minutes: null,
+      diet: 'veg',
+      allergens: ['dairy'],
+    });
+  });
   it('refuses invented ids', async () => {
     const u = await previewed();
     const before = await orderCount();

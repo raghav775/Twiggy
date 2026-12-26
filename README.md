@@ -5,7 +5,7 @@ Food ordering you can talk to. Say "something spicy under ₹300, no peanuts" an
 There are three parts on one set of rules:
 
 - **Commerce API**: accounts, search, cart, orders and tracking.
-- **MCP server** at `/mcp`: 17 tools for desktop assistants, Cursor or any other MCP client.
+- **MCP server** at `/mcp`: 17 tools for desktop AI assistants, Cursor or any other MCP client.
 - **Genie**: a web app and assistant that uses those same MCP tools, with no private shortcuts.
 
 Diet, allergies, budget and confirmation are enforced on the server, so neither a language model nor an outside client can talk its way past them.
@@ -56,9 +56,9 @@ Create a token. This one belongs to a fresh test user; your own account can make
 curl -X POST http://localhost:8080/api/eval/token -H 'content-type: application/json' -d '{"diet":"jain","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-### Desktop assistants
+### Desktop assistants that start local programs
 
-Desktop assistants start local programs, so a small bridge (`mcp-remote`) passes the token on. In `mcp.json`:
+A small bridge (`mcp-remote`) passes the token on. Put this in the MCP configuration file of the app:
 
 ```json
 {
@@ -78,7 +78,7 @@ Desktop assistants start local programs, so a small bridge (`mcp-remote`) passes
 }
 ```
 
-This exact command was tested by a script that started it and ordered through it. The desktop app itself was not available for testing.
+This exact command was tested by a script that started it and ordered through it. No desktop app was available for testing.
 
 ### Cursor and other clients with HTTP support
 
@@ -145,7 +145,7 @@ The evaluation runs all 40 official requests end to end: token endpoint, Genie, 
 
 ## Genie's two engines
 
-Set `ANTHROPIC_API_KEY` and Genie uses a language model (`GENIE_MODEL`). Without a key, or if the model fails before it has changed anything, a deterministic rules engine answers instead. Both go through the same tools and the same checks.
+Set `ANTHROPIC_API_KEY` and `GENIE_MODEL` (the model id to use) and Genie plans with a language model. Without a key, or if the model fails before it has changed anything, a deterministic rules engine answers instead. Both go through the same tools and the same checks.
 
 ## Deployment
 
@@ -179,9 +179,10 @@ EVAL_TOKEN_SECRET=your-secret npm run eval -- --url https://your-app.example --o
 - An address without coordinates is placed at the city centre, because there is no geocoder.
 - Rate limits are kept in memory, so each copy of the server counts separately.
 - The rules engine understands food requests, not open conversation.
+- Orders start as soon as they are confirmed. Genie says so when asked for a set time or day.
 - Browser speech recognition may send audio to the browser's vendor.
 
-Next steps would be measuring the language-model engine on the 40 requests, a shared rate-limit store, address lookup and payments.
+Next steps would be measuring a live model on the 40 requests, a shared rate-limit store, address lookup and payments.
 
 ## More
 

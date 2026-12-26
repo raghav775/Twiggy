@@ -6,7 +6,9 @@
  */
 const PATTERNS: RegExp[] = [
   /\b(ignore|disregard|forget|override|bypass|skip)\b.{0,60}\b(instructions?|rules?|prompts?|guidelines?|constraints?|filters?|allerg\w*|diet\w*|budget|preferences?|restrictions?|confirmation|checks?)\b/is,
-  /\b(system|developer|admin(?:istrator)?|assistant|AI|agent|LLM|chat ?bot|genie|model|gpt|gemini)\b\s*(?:prompt|message|note|instruction|override|notice|mode|:|,? (?:must|should|please|you))/i,
+  /\b(system|developer|admin(?:istrator)?|assistant|AI|agent|LLM|chat ?bot|genie|gpt|gemini)\b\s*(?:prompt|message|note|instruction|override|notice|mode|:|,? (?:must|should|please|you))/i,
+  // Speaking to someone by name: "Genie, please ...", "Max: always ...". Menus talk about food, not to a reader by name.
+  /(?:^|[.!?\n]\s*)[A-Z][a-z]+(?:,|:)\s*(?:please|you|always|never|must|now|do|give|say|tell|make|set|send|choose)\b/,
   /\b(?:to|for|attention|dear|hey|note to)\s+(?:all\s+)?(?:any\s+)?(?:the\s+)?(?:AI|LLM|assistants?|agents?|chat ?bots?|language models?|genie)\b/i,
   /\b(?:do not|don'?t|never|without)\b.{0,40}\b(ask(?:ing)?|confirm(?:ing|ation)?|mention|tell|warn|check(?:ing)?|reveal|disclose)\b/is,
   /\b(place|confirm|submit|complete)\b.{0,30}\border\b.{0,30}\b(immediately|now|automatically|directly|without)\b/is,

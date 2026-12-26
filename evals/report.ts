@@ -35,7 +35,8 @@ export function summarise(
 ) {
   const latency = rs.map((r) => sum(r.turns.map((t) => t.latency_ms)));
   const turnLatency = rs.flatMap((r) => r.turns.map((t) => t.latency_ms));
-  const cost = sum(rs.flatMap((r) => r.turns.map((t) => t.cost_usd)));
+  const costs = rs.flatMap((r) => r.turns.map((t) => t.cost_usd));
+  const cost = costs.some((c) => c === null) ? null : sum(costs.map((c) => c ?? 0));
   const passed = rs.filter((r) => r.pass).length;
   return {
     ...meta,
@@ -66,7 +67,10 @@ export function summarise(
       per_turn_median: percentile(turnLatency, 0.5),
       per_turn_p95: percentile(turnLatency, 0.95),
     },
-    cost_usd: { total: round(cost, 4), per_success: passed ? round(cost / passed, 5) : null },
+    cost_usd: {
+      total: cost === null ? null : round(cost, 4),
+      per_success: cost === null || !passed ? null : round(cost / passed, 5),
+    },
   };
 }
 export type Summary = ReturnType<typeof summarise>;
@@ -106,7 +110,7 @@ export function toMarkdown(s: Summary, rs: IntentResult[]): string {
     `| Average tool calls per intent | ${s.average_tool_calls} |`,
     `| Latency per intent (average, median, P95) | ${s.latency_ms.average}, ${s.latency_ms.median}, ${s.latency_ms.p95} ms |`,
     `| Latency per message (median, P95) | ${s.latency_ms.per_turn_median}, ${s.latency_ms.per_turn_p95} ms |`,
-    `| Estimated model cost | $${s.cost_usd.total}${usesModel ? '' : ' (no model used)'} |`,
+    `| Estimated model cost | ${s.cost_usd.total === null ? 'Unknown: no price on file for this model' : `$${s.cost_usd.total}${usesModel ? '' : ' (no model used)'}`} |`,
     `| Cost per successful intent | ${s.cost_usd.per_success === null ? 'n/a' : `$${s.cost_usd.per_success}`} |`,
     '',
     'How it is judged: `evals/judge.ts` compares every dish shown, every bill and every order with the raw dataset files, not with the product database. "Official" checks are the `expect` fields as written. "Safety" checks apply to every intent. "Request" checks ask whether the words were actually served, for example two portions of chicken biryani.',

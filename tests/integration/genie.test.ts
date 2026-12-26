@@ -203,11 +203,145 @@ describe('Genie end to end (deterministic engine, real MCP tools, real database)
     const u = await start({ diet: 'veg', budget: 1000 });
     const first = await u.say('order chole masala and deliver it to 5 Linking Road');
     expect(first.reply).toContain('at 5 Linking Road');
+    // The house number is not a number of portions.
+    expect(names(await u.cart())).toEqual(['1xd-chole']);
     const second = await u.say('looks right, but deliver to 14 Hauz Khas instead');
     expect(second.reply).toContain('at 14 Hauz Khas');
     expect(await u.orders()).toEqual([]);
     await u.say('yes');
     expect((await u.orders())[0].delivery_address.line).toBe('14 Hauz Khas');
+  });
+  it('does not take a house number, a clock time or a place for part of the order', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    const a = await u.say('chicken curry, deliver to 22 Church Street');
+    expect(a.reply).toContain('at 22 Church Street');
+    expect(names(await u.cart())).toEqual(['1xd-chicken']);
+    await u.say('clear the cart');
+    const b = await u.say('order a chicken curry at 8 pm and deliver to my office');
+    expect(b.reply).toMatch(/can't schedule/);
+    expect(b.reply).toMatch(/don't have an address for my office/);
+    const cart = await u.cart();
+    expect(names(cart)).toEqual(['1xd-chicken']);
+    expect(cart.delivery_address.line).toBe('22 Church Street');
+  });
+  it('keeps an allergy that is given together with an address', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    await u.say('order paneer tikka masala, deliver to 5 Linking Road, no dairy please');
+    const cart = await u.cart();
+    expect(cart.delivery_address.line).toBe('5 Linking Road');
+    expect(cart.limits.allergens).toEqual(['dairy']);
+    expect(cart.items.map((i: Loose) => i.dish_id)).not.toContain('d-paneer');
+  });
+  it('reads the reply to its own question as the address, and nothing else', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    await u.say('order chicken curry');
+    expect((await u.say('change the delivery address')).reply).toMatch(/what address/i);
+    const r = await u.say('12 Jain Nivas, Juhu');
+    expect(r.reply).toContain('at 12 Jain Nivas, Juhu');
+    const cart = await u.cart();
+    expect(names(cart)).toEqual(['1xd-chicken']);
+    expect(cart.limits.diet).toBe('nonveg');
+  });
+  it('orders two when asked for "a dish and make it two"', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    await u.say('order a chole masala and make it two');
+    expect(names(await u.cart())).toEqual(['2xd-chole']);
+    await u.say('drop it to 1');
+    expect(names(await u.cart())).toEqual(['1xd-chole']);
+  });
+  it('records an allergy that is stated inside a question', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    await u.say('order paneer tikka masala');
+    const r = await u.say("I'm allergic to dairy, is this safe?");
+    expect(r.reply).toMatch(/Listed allergens: dairy/);
+    expect(r.reply).toMatch(/you are allergic to/);
+    expect((await u.cart()).limits.allergens).toEqual(['dairy']);
+    // The bill shown before no longer counts.
+    await u.say('yes');
+    expect(await u.orders()).toEqual([]);
+  });
+  it('answers questions about its suggestions, and applies an allergy to them', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    const shown = (await u.say('suggest a paneer dish')).meta.options;
+    expect(shown.map((o: Loose) => o.dish_id)).toContain('d-paneer');
+    const asked = await u.say('does it contain milk?');
+    expect(asked.reply).toMatch(/Listed allergens: dairy.*can't rule out anything else/s);
+    const after = await u.say("I'm allergic to dairy, is it safe?");
+    expect((after.meta.options ?? []).map((o: Loose) => o.dish_id)).not.toContain('d-paneer');
+    expect((await u.cart()).limits.allergens).toEqual(['dairy']);
+  });
+  it('keeps an allergy when the cart is emptied, replaced or ordered', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    await u.say("I'm allergic to dairy. order chole masala");
+    const emptied = await u.say('clear the cart');
+    expect(emptied.reply).toMatch(/still keeping to no dairy/);
+    const refused = await u.say('order paneer tikka masala');
+    expect(refused.reply).toMatch(/allergic to \(dairy\)/);
+    expect((await u.cart()).items).toEqual([]);
+
+    await u.say('order chole masala');
+    await u.say('yes');
+    expect(await u.orders()).toHaveLength(1);
+    await u.say('order paneer tikka masala');
+    const cart = await u.cart();
+    expect(cart.items).toEqual([]);
+    expect(cart.limits.allergens).toEqual(['dairy']);
+  });
+  it('keeps every limit when it switches to another restaurant', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    await u.say("I'm vegetarian and allergic to peanuts, order chole masala under 400");
+    expect((await u.say('get me a plain thali')).reply).toMatch(/Shall I switch\?/);
+    await u.say('yes');
+    const cart = await u.cart();
+    expect(names(cart)).toEqual(['1xd-trap-ok']);
+    expect(cart.limits).toMatchObject({ diet: 'veg', allergens: ['peanut'], max_total: 400 });
+  });
+  it('drops a price limit, but not an allergy, when the user starts over', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    await u.say('order chole masala under 250, no dairy');
+    await u.say('start over');
+    expect((await u.cart()).limits).toMatchObject({ max_total: null, allergens: ['dairy'] });
+    await u.say('order chicken curry');
+    expect(names(await u.cart())).toEqual(['1xd-chicken']);
+  });
+  it('takes over the limits on the cart in a new conversation', async () => {
+    const token = await s.evalToken({ diet: 'nonveg', budget: 1000 });
+    const first = await s.chat(token);
+    await first.say("I'm allergic to dairy. order chole masala");
+    const second = await s.chat(token);
+    await second.say("I'm allergic to peanuts");
+    expect((await second.cart()).limits.allergens).toEqual(['dairy', 'peanut']);
+  });
+  it('lifts a limit only when the user takes it back, and never one from the profile', async () => {
+    const u = await start({ diet: 'nonveg', allergens: ['peanut'], budget: 1000 });
+    await u.say("I'm vegetarian and allergic to dairy");
+    for (const text of ['is dairy ok?', 'dairy is fine for my friend', 'the paneer is fine']) {
+      await u.say(text);
+      expect((await u.cart()).limits.allergens, text).toEqual(['dairy', 'peanut']);
+    }
+    expect((await u.say("Actually, I'm not allergic to dairy")).reply).toMatch(/dairy are allowed/);
+    expect((await u.say("I'm not allergic to peanuts")).reply).toMatch(/Your profile lists/);
+    expect((await u.cart()).limits).toMatchObject({ diet: 'veg', allergens: ['peanut'] });
+    expect((await u.say('order a non-veg chicken curry')).reply).toMatch(/You told me you eat veg/);
+    expect(names(await u.cart())).not.toContain('1xd-chicken');
+    await u.say('I eat non-veg');
+    await u.say('add chicken curry');
+    expect(names(await u.cart())).toContain('1xd-chicken');
+  });
+  it('does nothing more when a stated limit cannot be saved', async () => {
+    const u = await start({ diet: 'nonveg', budget: 1000 });
+    await s.pool.query(
+      `ALTER TABLE carts ADD CONSTRAINT broken CHECK (NOT (constraints ? 'allergens')) NOT VALID`,
+    );
+    const r = await u
+      .say("I'm allergic to dairy, order paneer tikka masala")
+      .finally(() => s.pool.query('ALTER TABLE carts DROP CONSTRAINT broken'));
+    expect(r.reply).toMatch(/couldn't save that limit, so I haven't changed anything/);
+    expect(r.reply).not.toMatch(/constraint|carts/);
+    expect((await u.cart()).items).toEqual([]);
+    // It was said, so it is saved with the next message.
+    await u.say('order paneer tikka masala');
+    expect((await u.cart()).limits.allergens).toEqual(['dairy']);
   });
   it('keeps dairy out of a vegan order', async () => {
     const u = await start({ diet: 'nonveg', budget: 1000 });

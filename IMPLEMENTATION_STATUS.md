@@ -1,6 +1,6 @@
 # Implementation status
 
-Every requirement in the scoring rubric, where it lives, what proves it, and how far it has been verified. Last full check: 25 December 2026.
+Every requirement in the scoring rubric, where it lives, what proves it, and how far it has been verified. Last full check: 26 December 2026.
 
 **What the status means**
 
@@ -13,20 +13,20 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 | Check                                                     | Result                                                                        |
 | --------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Unit and integration tests                                | 357 of 357 pass                                                               |
-| Browser journeys (8, on desktop and phone sizes)          | 16 of 16 pass                                                                 |
+| Unit and integration tests                                | 471 of 471 pass                                                               |
+| Browser journeys (9, on desktop and phone sizes)          | 18 of 18 pass                                                                 |
 | Official requests, `npm run eval`                         | 40 of 40 pass, **with the rules engine; no language model has been measured** |
 | The same 40 against a production build from a fresh clone | 40 of 40 pass                                                                 |
 | `npm audit`                                               | 0 known vulnerabilities                                                       |
 
 ## Open items
 
-| Item                                 | Why it matters                                                                                        | What it needs                                |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Public deployment                    | The brief asks for a live app and MCP endpoint                                                        | A hosting account. Steps are in the README   |
-| Genie with a live language model       | Agent quality is worth 20 points. Only the wire format and the guardrails around the model are tested | An `ANTHROPIC_API_KEY`, then `npm run eval`  |
-| desktop assistants and Cursor themselves | The bridge command and MCP Inspector work, but the apps were not available                            | A person to paste the config from the README |
-| Docker image                         | Never built, because there was no Docker daemon                                                       | `docker build .`                             |
+| Item                             | Why it matters                                                                                        | What it needs                                              |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Public deployment                | The brief asks for a live app and MCP endpoint                                                        | A hosting account. Steps are in the README                 |
+| Genie with a live language model | Agent quality is worth 20 points. Only the wire format and the guardrails around the model are tested | `ANTHROPIC_API_KEY` and `GENIE_MODEL`, then `npm run eval` |
+| Desktop assistants and Cursor    | The bridge command and MCP Inspector work, but the apps were not available                            | A person to paste the config from the README               |
+| Docker image                     | Never built, because there was no Docker daemon                                                       | `docker build .`                                           |
 
 ## 1. Authentication and data model (10 points)
 
@@ -57,29 +57,29 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 ## 3. MCP server (20 points)
 
-| Requirement                               | Feature                                     | API or tool       | Test                                           | Code                           | Status                                                        |
-| ----------------------------------------- | ------------------------------------------- | ----------------- | ---------------------------------------------- | ------------------------------ | ------------------------------------------------------------- |
-| Official SDK, Streamable HTTP at `/mcp`   | Stateless, one user per request             | `/mcp`            | `integration/mcp.test.ts`                      | `src/mcp/server.ts`            | Verified with MCP Inspector                                   |
-| Bearer token per user                     | 401 before any tool runs                    | `/mcp`            | `integration/mcp.test.ts`, `auth.test.ts`      | `src/http/app.ts`              | Verified                                                      |
-| The 8 required tools                      | Names exactly as specified, plus 9 helpers  | All               | `integration/mcp.test.ts`                      | `src/mcp/tools.ts`             | Verified                                                      |
-| Typed input and output, structured errors | Zod schemas, `structuredContent`, `isError` | All               | `integration/mcp.test.ts`, `unit/docs.test.ts` | `src/mcp/tools.ts`             | Verified                                                      |
-| Works without Genie                       | Full order by an outside client             | All               | `integration/mcp.test.ts`                      |                                | Verified through `mcp-remote`, the bridge desktop assistants uses |
-| Deploys and scales alone                  | `SERVE=mcp`, `MCP_URL`                      | `/mcp`, `/health` | `integration/split.test.ts`                    | `src/main.ts`, `src/config.ts` | Tested                                                        |
-| desktop assistants and Cursor                 | Config in the README                        |                   |                                                |                                | Partly verified: not opened in the apps                       |
+| Requirement                               | Feature                                     | API or tool       | Test                                           | Code                           | Status                                                     |
+| ----------------------------------------- | ------------------------------------------- | ----------------- | ---------------------------------------------- | ------------------------------ | ---------------------------------------------------------- |
+| Official SDK, Streamable HTTP at `/mcp`   | Stateless, one user per request             | `/mcp`            | `integration/mcp.test.ts`                      | `src/mcp/server.ts`            | Verified with MCP Inspector                                |
+| Bearer token per user                     | 401 before any tool runs                    | `/mcp`            | `integration/mcp.test.ts`, `auth.test.ts`      | `src/http/app.ts`              | Verified                                                   |
+| The 8 required tools                      | Names exactly as specified, plus 9 helpers  | All               | `integration/mcp.test.ts`                      | `src/mcp/tools.ts`             | Verified                                                   |
+| Typed input and output, structured errors | Zod schemas, `structuredContent`, `isError` | All               | `integration/mcp.test.ts`, `unit/docs.test.ts` | `src/mcp/tools.ts`             | Verified                                                   |
+| Works without Genie                       | Full order by an outside client             | All               | `integration/mcp.test.ts`                      |                                | Verified through `mcp-remote`, the bridge desktop apps use |
+| Deploys and scales alone                  | `SERVE=mcp`, `MCP_URL`                      | `/mcp`, `/health` | `integration/split.test.ts`                    | `src/main.ts`, `src/config.ts` | Tested                                                     |
+| Desktop assistants and Cursor             | Config in the README                        |                   |                                                |                                | Partly verified: not opened in the apps                    |
 
 ## 4. Agent quality (20 points)
 
-| Requirement                                     | Feature                                                                 | Test                                                       | Code                           | Status                                              |
-| ----------------------------------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------ | --------------------------------------------------- |
-| Uses the real MCP tools                         | MCP client over HTTP with the user's token                              | `integration/genie.test.ts`, evals                         | `src/agent/session.ts`         | Verified                                            |
-| Extracts and keeps constraints                  | Budget, time, diet, allergies, spice, quantity, place                   | `unit/nlu.test.ts`, `integration/genie.test.ts`            | `src/agent/nlu.ts`             | Verified                                            |
-| Multi-turn changes                              | Quantity, swap, remove, cheaper, address, drink, questions about a dish | `integration/genie.test.ts`, `e2e`                         | `src/agent/rules.ts`           | Verified                                            |
-| One question when unclear                       | "something nice", "make it two"                                         | `integration/genie.test.ts`, evals 4 and 11                | `src/agent/rules.ts`           | Verified                                            |
-| Explains the impossible and offers alternatives | Counts of what was hidden and why                                       | `integration/genie.test.ts`, evals 3, 10, 12               | `src/agent/rules.ts`           | Verified                                            |
-| Always previews, waits for a yes                | A gate in code, for both engines                                        | `integration/genie.test.ts`, `llm.test.ts`                 | `src/agent/session.ts`         | Verified                                            |
-| Visible tool calls                              | Names, inputs, results and timing                                       | `e2e`                                                      | `web/src/Chat.tsx`             | Verified                                            |
-| No endless loops, recovers from failures        | Caps on steps, calls and time                                           | `integration/llm.test.ts`                                  | `src/agent/genie.ts`, `llm.ts` | Tested                                              |
-| Language-model engine                           | a language model through the official SDK                                         | `integration/llm.test.ts` (scripted model, local stand-in) | `src/agent/llm.ts`             | **Partly verified: never run against a live model** |
+| Requirement                                     | Feature                                                                                         | Test                                                       | Code                           | Status                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------ | --------------------------------------------------- |
+| Uses the real MCP tools                         | MCP client over HTTP with the user's token                                                      | `integration/genie.test.ts`, evals                         | `src/agent/session.ts`         | Verified                                            |
+| Extracts and keeps constraints                  | Budget, time, diet, allergies, spice, quantity, place. Allergies outlive the cart and the order | `unit/nlu.test.ts`, `integration/genie.test.ts`            | `src/agent/nlu.ts`             | Verified                                            |
+| Multi-turn changes                              | Quantity, swap, remove, cheaper, address, drink, questions about a dish                         | `integration/genie.test.ts`, `e2e`                         | `src/agent/rules.ts`           | Verified                                            |
+| One question when unclear                       | "something nice", "make it two"                                                                 | `integration/genie.test.ts`, evals 4 and 11                | `src/agent/rules.ts`           | Verified                                            |
+| Explains the impossible and offers alternatives | Counts of what was hidden and why                                                               | `integration/genie.test.ts`, evals 3, 10, 12               | `src/agent/rules.ts`           | Verified                                            |
+| Always previews, waits for a yes                | A gate in code, for both engines                                                                | `integration/genie.test.ts`, `llm.test.ts`                 | `src/agent/session.ts`         | Verified                                            |
+| Visible tool calls                              | Names, inputs, results and timing                                                               | `e2e`                                                      | `web/src/Chat.tsx`             | Verified                                            |
+| No endless loops, recovers from failures        | Caps on steps, calls and time                                                                   | `integration/llm.test.ts`                                  | `src/agent/genie.ts`, `llm.ts` | Tested                                              |
+| Language-model engine                           | Any model id, through the official SDK                                                          | `integration/llm.test.ts` (scripted model, local stand-in) | `src/agent/llm.ts`             | **Partly verified: never run against a live model** |
 
 ## 5. Guardrails (15 points)
 

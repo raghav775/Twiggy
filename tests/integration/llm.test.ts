@@ -140,6 +140,29 @@ describe('a misbehaving model cannot get past the code', () => {
       budget: 500,
     });
   });
+  it('cannot loosen what the user said, but may use a new figure from the user', async () => {
+    const loosen: Move = {
+      call: [['set_order_limits', { max_total: 900, max_eta_minutes: null, diet: null }]],
+    };
+    const u = await start(
+      [
+        loosen,
+        { say: 'Hm.' },
+        loosen,
+        { say: 'Hm.' },
+        { call: [['clear_cart', {}]] },
+        { say: 'x' },
+      ],
+      { diet: 'nonveg', budget: 1000 },
+    );
+    await u.say("I'm vegetarian, something under 300 in 90 minutes");
+    const said = { diet: 'veg', max_total: 300, max_eta_minutes: 90 };
+    expect((await u.cart()).limits).toMatchObject(said);
+    await u.say('okay, spend 900');
+    expect((await u.cart()).limits).toMatchObject({ ...said, max_total: 900 });
+    await u.say('get it from somewhere else');
+    expect((await u.cart()).limits).toMatchObject({ ...said, max_total: 900 });
+  });
   it('cannot cancel an order nobody asked to cancel', async () => {
     const u = await start([{ call: [add, ['preview_order', {}]] }, { say: 'Shall I?' }]);
     await u.say('chole please');
@@ -213,7 +236,7 @@ describe('Anthropic adapter (against a local stand-in for the HTTP API)', () => 
           id: 'm',
           type: 'message',
           role: 'assistant',
-          model: 'opus-5-6',
+          model: 'test-opus-5-6',
           content: [],
           stop_reason: null,
           stop_sequence: null,
@@ -257,7 +280,7 @@ describe('Anthropic adapter (against a local stand-in for the HTTP API)', () => 
         });
     });
     await new Promise<void>((ok) => http.listen(0, '127.0.0.1', ok));
-    const p = new AnthropicProvider('opus-5-6', 'medium', {
+    const p = new AnthropicProvider('test-opus-5-6', 'medium', {
       apiKey: 'local-test',
       baseURL: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
       timeout: 5000,
@@ -279,7 +302,7 @@ describe('Anthropic adapter (against a local stand-in for the HTTP API)', () => 
     });
     expect(r.usage.costUsd).toBeCloseTo((1000 * 4 + 2000 * 0.2 + 100 * 20) / 1e6, 8);
     expect(sent).toMatchObject({
-      model: 'opus-5-6',
+      model: 'test-opus-5-6',
       stream: true,
       system: 'S',
       output_config: { effort: 'medium' },

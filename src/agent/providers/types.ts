@@ -17,7 +17,8 @@ export type LlmMessage =
 export interface Usage {
   inputTokens: number;
   outputTokens: number;
-  costUsd: number;
+  /** Null when the price of the model is not known, so that it is never reported as free. */
+  costUsd: number | null;
 }
 export interface LlmStep {
   text: string;

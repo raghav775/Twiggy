@@ -65,7 +65,9 @@ function CartBody({
     }
     setBusy(false);
   }
-  const group = cart && <GroupBox cart={cart} busy={busy} change={change} error={error} />;
+  const group = cart && (
+    <GroupBox cart={cart} busy={busy} change={change} onCart={onCart} error={error} />
+  );
   const isGuest = cart?.group?.role === 'member';
   if (!cart?.items.length)
     return (
@@ -190,25 +192,29 @@ function GroupBox({
   cart,
   busy,
   change,
+  onCart,
   error,
 }: {
   cart: Cart;
   busy: boolean;
   change: (fn: () => Promise<Cart>) => Promise<void>;
+  onCart: (c: Cart) => void;
   error: string;
 }) {
   const [code, setCode] = useState('');
   const g = cart.group;
-  const latest = useRef(change);
-  latest.current = change;
-  // Other people change this cart too, so keep it fresh while the group is open.
+  // Other people change this cart too, so keep it fresh while the group is open. This happens
+  // quietly: it must not wipe an error the user is still reading, or disable the buttons.
   useEffect(() => {
     if (!g) return;
     const t = setInterval(() => {
-      if (!document.hidden) void latest.current(() => api('GET', '/api/cart'));
+      if (!document.hidden)
+        void api<Cart>('GET', '/api/cart')
+          .then(onCart)
+          .catch(() => undefined);
     }, 5000);
     return () => clearInterval(t);
-  }, [!g]);
+  }, [!g, onCart]);
   return (
     <section aria-label="Group order" className="border-line mt-6 border-t pt-4">
       {g ? (

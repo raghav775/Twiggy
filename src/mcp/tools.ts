@@ -355,12 +355,18 @@ export const TOOLS: ToolDef[] = [
   tool({
     name: 'clear_cart',
     title: 'Empty the cart',
-    description: 'Remove every item and every per-order limit.',
-    input: {},
+    description:
+      'Remove every item. Limits set for this order stay in force, so it is safe to use before ordering from another restaurant. Use set_order_limits to lift a limit.',
+    input: {
+      start_over: z
+        .boolean()
+        .optional()
+        .describe('Also drop the total and delivery time limits, for an unrelated new order'),
+    },
     output: Cart,
     readOnly: false,
     destructive: true,
-    run: (c) => cart.clearCart(c.pool, c.userId),
+    run: (c, a) => cart.clearCart(c.pool, c.userId, a.start_over),
   }),
   tool({
     name: 'set_order_limits',

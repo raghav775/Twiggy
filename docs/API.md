@@ -57,15 +57,15 @@ Search returns open restaurants with their matching dishes, `total_dishes` and `
 
 One cart per user, holding dishes from one restaurant. Every route returns the whole cart: items, fees, total, ETA, address, limits and `validation`.
 
-| Route                        | Body                                                                                                           |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `GET /api/cart`              |                                                                                                                |
-| `POST /api/cart/items`       | `dish_id`, `quantity` (1 to 20), optional `customization`                                                      |
-| `PATCH /api/cart/items/:id`  | `quantity`; 0 removes the line                                                                                 |
-| `DELETE /api/cart/items/:id` |                                                                                                                |
-| `DELETE /api/cart`           |                                                                                                                |
-| `PUT /api/cart/limits`       | `max_total`, `max_eta_minutes`, `diet`, `allergens`: limits for this order, which can only tighten the profile |
-| `PUT /api/cart/address`      | `line`, optional `city`, `label`, `lat`, `lng`                                                                 |
+| Route                        | Body                                                                                                                       |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/cart`              |                                                                                                                            |
+| `POST /api/cart/items`       | `dish_id`, `quantity` (1 to 20), optional `customization`                                                                  |
+| `PATCH /api/cart/items/:id`  | `quantity`; 0 removes the line                                                                                             |
+| `DELETE /api/cart/items/:id` |                                                                                                                            |
+| `DELETE /api/cart`           | Empties the cart and drops its total and time limits. Diet and allergy limits stay until `PUT /api/cart/limits` lifts them |
+| `PUT /api/cart/limits`       | `max_total`, `max_eta_minutes`, `diet`, `allergens`: limits for this order, which can only tighten the profile             |
+| `PUT /api/cart/address`      | `line`, optional `city`, `label`, `lat`, `lng`                                                                             |
 
 ## Group orders
 

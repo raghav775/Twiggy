@@ -335,7 +335,12 @@ export async function updateCartItem(
   });
 }
 
-export async function clearCart(pool: pg.Pool, userId: string) {
+/**
+ * Empties the cart. The limits stay, so changing restaurants can never make the next dish unsafe.
+ * Starting over drops the total and delivery time, but diet and allergies only ever go through
+ * `setConstraints`.
+ */
+export async function clearCart(pool: pg.Pool, userId: string, startOver = false) {
   return tx(pool, async (c) => {
     const cart = await lockCart(c, userId);
     await c.query('DELETE FROM cart_items WHERE cart_id=$1 AND (added_by=$2 OR $3)', [
@@ -343,7 +348,11 @@ export async function clearCart(pool: pg.Pool, userId: string) {
       userId,
       cart.isHost,
     ]);
-    await c.query(`UPDATE carts SET constraints='{}' WHERE user_id=$1`, [userId]);
+    if (startOver)
+      await c.query(
+        `UPDATE carts SET constraints = constraints - 'max_total' - 'max_eta_minutes' WHERE user_id=$1`,
+        [userId],
+      );
     await bump(c, cart.id);
     return presentCart(await evaluateCart(c, userId));
   });

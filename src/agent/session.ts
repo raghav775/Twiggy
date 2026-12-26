@@ -1,10 +1,17 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { Diet } from '../domain/diet.js';
+import { type Diet, stricterDiet } from '../domain/diet.js';
 import type { CartView } from '../services/cart.js';
 import type { OrderView } from '../services/orders.js';
 import type { search } from '../services/catalog.js';
-import { isConfirmation, mentionsCancel, mentionsLeaving, type Parsed } from './nlu.js';
+import {
+  isConfirmation,
+  type Lasting,
+  mentionsCancel,
+  mentionsLeaving,
+  parse,
+  type Parsed,
+} from './nlu.js';
 
 export type Stage =
   | 'IDLE'
@@ -25,11 +32,14 @@ export interface Option {
   spice_level: number | null;
   rating: number | null;
   diet: string;
+  /** Missing in conversations saved before suggestions carried it. */
+  allergens?: string[];
 }
 
 /** Structured memory of a conversation, stored server-side and never editable by a model. */
 export interface GenieState {
   stage: Stage;
+  /** The limits on the cart, taken over from the server at the start of every turn. */
   limits: {
     max_total?: number | null;
     max_eta_minutes?: number | null;
@@ -42,6 +52,8 @@ export interface GenieState {
     /** Unwanted foods that only a dish's name can be checked for. */
     avoid?: string[];
   };
+  /** What the user said about themselves. It outlives the cart and the order. */
+  lasting: Lasting;
   pending: {
     confirmation_id: string;
     expires_at: string;
@@ -57,13 +69,15 @@ export interface GenieState {
   wanted: number | null;
   focus: string | null;
   last_order_id: string | null;
-  asked: 'address' | 'cancel' | null;
+  /** Genie's last question, so that the reply is read as its answer. */
+  asked: 'address' | null;
   /** A dish from another restaurant that was proposed in place of the current cart. */
   switch_to: { option: Option; quantity: number } | null;
 }
 export const newState = (): GenieState => ({
   stage: 'IDLE',
   limits: {},
+  lasting: {},
   pending: null,
   search: null,
   options: [],
@@ -131,7 +145,7 @@ const CHANGES_CART = new Set([
  *  - a total above INR 2,000 needs a second agreement, given after the amount was shown;
  *  - the confirmation id is held here and never shown to a model;
  *  - cancel_order needs the user to have asked for it;
- *  - limits stated in the chat can be added to, but a model cannot drop an allergy.
+ *  - limits stated in the chat can be tightened, but a model cannot drop or raise one.
  */
 export class Session {
   readonly trace: ToolTrace[] = [];
@@ -140,9 +154,9 @@ export class Session {
   cart: CartView | null = null;
   /** The part of the reply that repeats the preview, so the web app can show a card instead. */
   previewText: string | null = null;
-  /** Saved tastes. They order suggestions; they never filter, unlike diet and allergies. */
   /** Things the reply must mention, such as a spelling that was corrected. */
   readonly notes = new Set<string>();
+  /** Saved tastes. They order suggestions; they never filter, unlike diet and allergies. */
   tastes: {
     cuisines: string[];
     spice_level: number | null;
@@ -154,6 +168,8 @@ export class Session {
   private readonly pendingAtStart: GenieState['pending'];
   private readonly stageAtStart: Stage;
 
+  private readonly startsOver: boolean;
+
   private constructor(
     private readonly client: Client,
     readonly state: GenieState,
@@ -164,6 +180,7 @@ export class Session {
   ) {
     this.pendingAtStart = state.pending;
     this.stageAtStart = state.stage;
+    this.startsOver = parse(userText).action === 'clear';
   }
 
   static async open(o: {
@@ -229,27 +246,36 @@ export class Session {
         },
       };
     }
-    if (
-      name === 'cancel_order' &&
-      !mentionsCancel(this.userText) &&
-      !(this.state.asked === 'cancel' && isConfirmation(this.userText))
-    ) {
+    if (name === 'cancel_order' && !mentionsCancel(this.userText))
       return deny('NEEDS_USER_REQUEST', 'The user did not ask to cancel an order. Ask them first.');
-    }
     // Closing a group throws away other people's choices, so it has to be the user's idea.
     if (name === 'leave_group_order' && !mentionsLeaving(this.userText))
       return deny('NEEDS_USER_REQUEST', 'The user did not ask to leave or close the group order.');
-    if (name === 'set_order_limits' && Array.isArray(args.allergens)) {
-      return {
-        args: {
-          ...args,
-          allergens: [
-            ...new Set([...(this.state.limits.allergens ?? []), ...(args.allergens as string[])]),
-          ],
-        },
-      };
-    }
+    if (name === 'set_order_limits') return { args: this.onlyTighter(args) };
+    // Limits are dropped only when the user starts over, not when a model changes restaurants.
+    if (name === 'clear_cart') return { args: { start_over: this.startsOver } };
     return { args };
+  }
+
+  /**
+   * What the user said is recorded before an engine acts, so a call may add to those limits but not
+   * undo them. A higher total or a longer time passes only if the user's message names the figure.
+   */
+  private onlyTighter(args: Record<string, unknown>): Record<string, unknown> {
+    const { limits, lasting } = this.state;
+    const out = { ...args };
+    if (Array.isArray(args.allergens))
+      out.allergens = [...new Set([...(limits.allergens ?? []), ...(args.allergens as string[])])];
+    if (args.diet !== undefined && lasting.diet)
+      out.diet = stricterDiet((args.diet as Diet | null) ?? 'nonveg', lasting.diet);
+    const named = this.userText.replace(/(?<=\d),(?=\d)/g, '').match(/\d+(?:\.\d+)?/g) ?? [];
+    for (const k of ['max_total', 'max_eta_minutes'] as const) {
+      const said = limits[k];
+      if (args[k] === undefined || said == null) continue;
+      const wanted = args[k] as number | null;
+      if (wanted === null || (wanted > said && !named.map(Number).includes(wanted))) out[k] = said;
+    }
+    return out;
   }
 
   async call<T = Record<string, unknown>>(
@@ -324,8 +350,21 @@ export class Session {
       if (CHANGES_CART.has(name)) {
         this.state.pending = null;
         this.preview = null;
-        if (name === 'clear_cart') Object.assign(this.state, { focus: null, limits: {} });
-        this.setStage(this.cart.items.length ? 'MODIFYING_CART' : 'IDLE');
+        if (name === 'clear_cart') {
+          this.state.focus = null;
+          if (this.startsOver) {
+            const { diet, allergens, avoid } = this.state.limits;
+            this.state.limits = {
+              ...(diet ? { diet } : {}),
+              ...(allergens?.length ? { allergens } : {}),
+              ...(avoid?.length ? { avoid } : {}),
+            };
+          }
+        }
+        // Recording a limit does not take the suggestions off the screen.
+        if (this.cart.items.length) this.setStage('MODIFYING_CART');
+        else if (name !== 'set_order_limits' || this.state.stage !== 'RECOMMENDING')
+          this.setStage('IDLE');
       }
     } else if (name === 'search_restaurants') {
       this.state.options = (data as SearchResult).restaurants
@@ -357,7 +396,7 @@ export class Session {
       this.placed = data as OrderView;
       Object.assign(this.state, {
         pending: null,
-        limits: {},
+        limits: { ...this.state.lasting },
         search: null,
         options: [],
         focus: null,
@@ -386,6 +425,7 @@ export const toOption = (d: DishView, restaurant: string): Option => ({
   spice_level: d.spice_level,
   rating: d.rating,
   diet: d.diet,
+  allergens: d.allergens,
 });
 
 function summarise(name: string, r: ToolResult<unknown>): string {

@@ -26,7 +26,7 @@
 ## Food safety
 
 - A dish's own label is a starting point. Its name and ingredients can only make it stricter: a "vegetarian" dish named after chicken is not served to vegetarians.
-- Allergens are matched by name and alias in English and Hindi. "Vegan" also excludes dairy.
+- Allergens are matched by name and alias in English and Hindi. "Vegan" also excludes dairy in chat. A profile has no vegan setting, so it asks for vegetarian plus a dairy allergy instead of guessing.
 - The dataset reports eight allergens. An allergy to anything else blocks every dish without an ingredient list, because its absence can't be confirmed.
 - A food that is not a tracked allergen, such as mushroom, is skipped by name, and Genie says it cannot check further.
 

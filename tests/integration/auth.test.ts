@@ -182,6 +182,13 @@ describe('POST /api/eval/token', () => {
     const token = await s.evalToken({ diet });
     expect((await s.api('GET', '/api/profile', { token })).body.diet).toBe(diet);
   });
+  it('does not turn a vegan into a vegetarian without a word', async () => {
+    const r = await s.api('POST', '/api/eval/token', {
+      body: { diet: 'vegan', allergens: [], city: 'Bengaluru', budget: 500 },
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.error.message).toMatch(/use veg and add dairy/);
+  });
   it('rejects a malformed profile', async () => {
     for (const body of [
       {},

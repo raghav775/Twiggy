@@ -204,3 +204,40 @@ test('no console errors and no sideways scrolling', async ({ page }) => {
   }
   expect(errors).toEqual([]);
 });
+
+test('a problem stays on screen: a chat that will not open, an error in a group order', async ({
+  page,
+  isMobile,
+}) => {
+  await signUp(page);
+  await say(page, 'suggest something');
+  await page.reload();
+  await page.route('**/api/genie/conversations/*', (r) =>
+    r.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: '{"error":{"code":"X","message":"That chat could not be loaded."}}',
+    }),
+  );
+  await page.getByLabel('Past conversations').selectOption({ index: 1 });
+  await expect(page.getByText('That chat could not be loaded.')).toBeVisible();
+  await page.unroute('**/api/genie/conversations/*');
+
+  await say(page, 'order chole masala');
+  if (isMobile) await page.getByRole('button', { name: /^Cart/ }).click();
+  const cart = page.getByLabel('Your cart').filter({ visible: true });
+  await cart.getByRole('button', { name: 'Start a group order' }).click();
+  await expect(cart).toContainText('Share this code');
+  await page.route('**/api/cart/items/*', (r) =>
+    r.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: '{"error":{"code":"X","message":"That did not work this time."}}',
+    }),
+  );
+  await cart.getByRole('button', { name: /^One more/ }).click();
+  await expect(cart.getByText('That did not work this time.')).toBeVisible();
+  // The cart refreshes itself while a group is open. That used to wipe the message.
+  await page.waitForResponse((r) => r.url().endsWith('/api/cart') && r.status() === 200);
+  await expect(cart.getByText('That did not work this time.')).toBeVisible();
+});

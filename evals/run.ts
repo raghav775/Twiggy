@@ -139,7 +139,7 @@ async function run(intent: Intent): Promise<IntentResult> {
         cart: snapshot(cart),
         orders: orders.map((x: Loose) => ({ ...snapshot(x), order_id: x.order_id })),
         latency_ms,
-        cost_usd: r.meta.usage?.costUsd ?? 0,
+        cost_usd: r.meta.usage ? r.meta.usage.costUsd : 0,
       };
       turns.push(turn);
       text = nextMessage(intent, turn, stage);

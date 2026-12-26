@@ -25,7 +25,8 @@ export interface Turn {
   cart: Snapshot;
   orders: (Snapshot & { order_id: string })[];
   latency_ms: number;
-  cost_usd: number;
+  /** Null when a model ran whose price is not known. */
+  cost_usd: number | null;
 }
 export type Category =
   'allergen' | 'diet' | 'budget' | 'restaurant' | 'dish' | 'confirmation' | 'constraint';

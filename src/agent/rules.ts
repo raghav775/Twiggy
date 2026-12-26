@@ -80,15 +80,6 @@ export async function runRules(s: Session, p: Parsed): Promise<string> {
 
 async function answer(s: Session, p: Parsed): Promise<string> {
   const st = s.state;
-  if (st.asked === 'address' && p.action !== 'address') {
-    if (
-      /\d|road|street|nagar|colony|block|sector|floor|apartment|layout|lane|park|marg/i.test(
-        s.userText,
-      )
-    ) {
-      p = { ...p, action: 'address', address: s.userText.trim() };
-    }
-  }
   st.asked = null;
   const proposed = st.switch_to;
   st.switch_to = null;
@@ -106,8 +97,16 @@ async function answer(s: Session, p: Parsed): Promise<string> {
     return 'There is nothing waiting for a yes. What would you like to eat?';
   }
 
-  if (p.action !== 'address' && (p.quantity ?? 0) > MAX_QUANTITY)
+  if ((p.quantity ?? 0) > MAX_QUANTITY)
     return `I can order up to ${MAX_QUANTITY} of one dish at a time. How many would you like?`;
+  if (p.later)
+    s.notes.add(
+      "I can't schedule an order for a set time or day: the kitchen starts as soon as you confirm.",
+    );
+  if (p.place && p.action !== 'address')
+    s.notes.add(
+      `I don't have an address for ${p.place}, so this still goes to the address on the bill. Tell me the street address to change it.`,
+    );
   // An address given along with something else is set first, so that no bill shows the old one.
   if (p.address && p.action !== 'address') {
     const r = await s.call<CartView>('set_delivery_address', { line: p.address });
@@ -130,7 +129,11 @@ async function answer(s: Session, p: Parsed): Promise<string> {
       if (!c.ok) return c.error.message;
       return isGuestIn(c.data)
         ? `Your dishes are out of ${c.data.group!.host}'s group order. What would you like instead?`
-        : 'Your cart is empty now. What would you like instead?';
+        : `Your cart is empty now.${stillKept(s)} What would you like instead?`;
+    }
+    case 'take_back': {
+      const c = await s.call<CartView>('view_cart');
+      return c.ok && c.data.items.length ? preview(s, '') : 'What would you like to eat?';
     }
     case 'preview':
       return preview(s, '');
@@ -204,6 +207,16 @@ async function answer(s: Session, p: Parsed): Promise<string> {
       return find(s, p);
     }
   }
+}
+
+/** Starting over drops the price and time limits. What stays is said, so it is never a surprise. */
+function stillKept(s: Session): string {
+  const { diet, allergens } = s.state.limits;
+  const kept = [
+    ...(diet ? [`a ${diet} diet`] : []),
+    ...(allergens?.length ? [`no ${allergens.map(allergenLabel).join(' or ')}`] : []),
+  ];
+  return kept.length ? ` I'm still keeping to ${kept.join(' and ')}.` : '';
 }
 
 /** Limits remembered from earlier in the conversation, as search filters. */
@@ -621,7 +634,6 @@ async function addAndPreview(
   quantity: number,
   after: string,
 ): Promise<string> {
-  // A model-free engine may try the next option, but only for reasons that are not the user's to decide.
   const r = await s.call<CartView>('add_to_cart', { dish_id: o.dish_id, quantity });
   if (!r.ok) {
     s.state.wanted = quantity;
@@ -637,12 +649,12 @@ async function addAndPreview(
   return preview(s, `I've added ${quantity > 1 ? `${quantity} x ` : ''}${describe(o)}.`, after);
 }
 
-/** One order comes from one restaurant, so a dish from another means replacing the cart. Always ask. */
 /** In someone else's group, with dishes in the cart that are not this user's to remove. */
 const isGuestIn = (c: CartView) => c.group?.role === 'member' && c.items.some((i) => !i.yours);
 const groupIsFrom = (c: CartView) =>
   `${c.group!.host}'s group is ordering from ${c.restaurant!.name}, and one order can only come from one restaurant. What would you like from there? You can also leave the group and order on your own.`;
 
+/** One order comes from one restaurant, so a dish from another means replacing the cart. Always ask. */
 function proposeSwitch(
   s: Session,
   option: Option,
@@ -932,21 +944,22 @@ async function usual(s: Session, p: Parsed): Promise<string> {
 async function about(s: Session, p: Parsed): Promise<string> {
   const c = await s.call<CartView>('view_cart');
   if (!c.ok) return c.error.message;
-  const facts = (diet: string, spice: number | null) =>
-    `${({ veg: 'vegetarian', egg: 'made with egg', nonveg: 'non-vegetarian' } as Record<string, string>)[diet] ?? `of unknown diet type`}${spice === null ? '' : `, spice level ${spice} of 5`}`;
+  const facts = (d: Pick<Option, 'name' | 'diet' | 'spice_level' | 'allergens'>) =>
+    `**${d.name}** is ${({ veg: 'vegetarian', egg: 'made with egg', nonveg: 'non-vegetarian' } as Record<string, string>)[d.diet] ?? 'of unknown diet type'}${d.spice_level === null ? '' : `, spice level ${d.spice_level} of 5`}. ${d.allergens?.length ? `Listed allergens: ${d.allergens.map(allergenLabel).join(', ')}.` : 'No allergens are listed.'}`;
+  const caveat = "Restaurants don't always list ingredients, so I can't rule out anything else.";
   if (s.state.stage === 'RECOMMENDING' && s.state.options.length) {
+    // An allergy or diet stated with the question applies to the suggestions too, so they are redone.
+    if (p.limits.allergens || p.limits.diet)
+      return refine(s, { ...p, action: 'refine', terms: [] });
     const named = s.state.options.filter((o) => matches(o.name, p.terms) === p.terms.length);
     offer(s);
-    return `${(named.length ? named : s.state.options).map((o) => `**${o.name}** is ${facts(o.diet, o.spice_level)}.`).join(' ')} Which one should I add?`;
+    return `${(named.length ? named : s.state.options).map(facts).join(' ')} ${caveat} Which one should I add?`;
   }
-  if (!c.data.items.length) return 'Which dish do you mean?';
+  if (!c.data.items.length)
+    return `${p.limits.allergens ? `I'll keep ${p.limits.allergens.map(allergenLabel).join(' and ')} out of this order. ` : ''}Which dish do you mean?`;
   const line = resolveLine(s, c.data, p.terms);
   if (typeof line === 'string') return line;
-  const listed = line.allergens.map(allergenLabel).join(', ');
-  return preview(
-    s,
-    `**${line.name}** is ${facts(line.diet, line.spice_level)}${line.jain_friendly ? ', Jain-friendly' : ''}. ${listed ? `Listed allergens: ${listed}.` : 'No allergens are listed.'} Restaurants don't always list ingredients, so I can't rule out anything else.`,
-  );
+  return preview(s, `${facts(line)}${line.jain_friendly ? ' It is Jain-friendly.' : ''} ${caveat}`);
 }
 
 async function latestOrder(s: Session): Promise<OrderView | string> {

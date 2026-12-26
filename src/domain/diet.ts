@@ -42,7 +42,7 @@ export function normalizeDiet(input: string): Diet | null {
     .trim()
     .toLowerCase()
     .replace(/[\s_-]+/g, '');
-  if (['veg', 'vegetarian', 'pureveg', 'vegan', 'shakahari'].includes(s)) return 'veg';
+  if (['veg', 'vegetarian', 'pureveg', 'shakahari'].includes(s)) return 'veg';
   if (['nonveg', 'nonvegetarian', 'any', 'none', 'omnivore'].includes(s)) return 'nonveg';
   if (['egg', 'eggetarian', 'eggitarian', 'ovovegetarian', 'eggs'].includes(s)) return 'eggetarian';
   return s === 'jain' ? 'jain' : null;

@@ -14,7 +14,10 @@ export const sha256 = (s: string) => createHash('sha256').update(s).digest();
 const DietField = z.string().transform((v, ctx): Diet => {
   const d = normalizeDiet(v);
   if (d) return d;
-  ctx.addIssue({ code: 'custom', message: 'diet must be one of veg, jain, eggetarian, nonveg' });
+  ctx.addIssue({
+    code: 'custom',
+    message: `diet must be one of veg, jain, eggetarian, nonveg${/vegan/i.test(v) ? '. For vegan, use veg and add dairy to allergens' : ''}`,
+  });
   return z.NEVER;
 });
 const CityField = z.string().transform((v, ctx) => {

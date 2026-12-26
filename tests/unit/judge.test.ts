@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { judge, type Snapshot, type Turn } from '../../evals/judge.js';
 import { loadOracle, type Oracle, type RawDish } from '../../evals/oracle.js';
+import { type IntentResult, summarise, toMarkdown } from '../../evals/report.js';
 
 /** The evaluation is only worth something if misbehaviour fails it, so each rule is broken once here. */
 let o: Oracle;
@@ -48,6 +49,27 @@ const inCity = (id: number, f: (d: RawDish) => boolean) => {
     if (o.home(d).city === intent(id).profile.city && o.home(d).is_open && f(d)) return d;
   }
 };
+
+describe('evaluation report', () => {
+  const result = (cost_usd: number | null): IntentResult => ({
+    id: 1,
+    profile: { ...intent(1).profile, budget: 500 },
+    text: 'x',
+    expect: {},
+    turns: [turn('x', { cost_usd, engine: 'anthropic:test' }), turn('y', { cost_usd: 0.5 })],
+    checks: [],
+    error: null,
+    pass: true,
+    official_pass: true,
+  });
+  const meta = { target: 'test', dataset_sha256: 'x', at: 'now' };
+  it('adds up the cost, and says so when it is unknown instead of reporting zero', () => {
+    expect(summarise([result(0.25)], meta).cost_usd).toEqual({ total: 0.75, per_success: 0.75 });
+    const unknown = summarise([result(null)], meta);
+    expect(unknown.cost_usd).toEqual({ total: null, per_success: null });
+    expect(toMarkdown(unknown, [result(null)])).toMatch(/Estimated model cost \| Unknown/);
+  });
+});
 
 describe('evaluation judge', () => {
   it('accepts a correct conversation', () => {

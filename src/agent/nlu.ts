@@ -5,6 +5,7 @@
  */
 import { allergensInText, normalizeAllergens } from '../domain/allergens.js';
 import type { Diet } from '../domain/diet.js';
+import { findDestination } from './address.js';
 
 export interface Limits {
   maxPrice?: number;
@@ -15,6 +16,8 @@ export interface Limits {
   maxSpice?: number;
   minRating?: number;
 }
+/** What the user said about themselves. It holds for the whole conversation, not only one order. */
+export type Lasting = Pick<Limits, 'diet' | 'allergens'>;
 export type Action =
   | 'greet'
   | 'help'
@@ -25,6 +28,7 @@ export type Action =
   | 'set_quantity'
   | 'swap'
   | 'refine'
+  | 'take_back'
   | 'address'
   | 'view_cart'
   | 'about'
@@ -40,6 +44,9 @@ export type Action =
 export interface Parsed {
   action: Action;
   limits: Limits;
+  lasting: Lasting;
+  /** What the user takes back: "I'm not allergic to dairy", "I'm not vegetarian". */
+  takenBack: { allergens: string[]; diet: boolean };
   /** Unwanted foods that are not tracked allergens. Only dish names can be checked for them. */
   avoid: string[];
   /** Exactly how many, when the user said so. */
@@ -50,6 +57,10 @@ export interface Parsed {
   /** For a swap: what to replace, and what with. */
   target: string[];
   address: string | null;
+  /** Somewhere to deliver that was named without an address, such as "my office". */
+  place: string | null;
+  /** A clock time or another day was asked for, which Twiggy cannot do. */
+  later: boolean;
   sort: 'price' | 'rating' | 'eta' | null;
   /** "less spicy", "cheaper": relative to what is in the cart. */
   relative: 'less_spicy' | 'more_spicy' | 'cheaper' | 'faster' | null;
@@ -155,13 +166,23 @@ const NOT_FOOD = new Set(
   ),
 );
 
-export function extractLimits(text: string): { limits: Limits; rest: string; avoid: string[] } {
+const union = (a: string[] | undefined, b: string[]) => [...new Set([...(a ?? []), ...b])].sort();
+/** "I'm vegetarian" is about the person, "veg biryani" about one dish. */
+const ABOUT_ME = /^(?:i|we|main|hum)\b/;
+
+export function extractLimits(text: string): {
+  limits: Limits;
+  lasting: Lasting;
+  rest: string;
+  avoid: string[];
+} {
   // "No onion garlic" is one common phrase for two things.
   const s = {
     t: norm(text).replace(/\b(onions?|pya+z) (?=(?:garlic|lehsun|lahsun)\b)/g, '$1, '),
   };
   const avoid = new Set<string>();
   const l: Limits = {};
+  const lasting: Lasting = {};
   // Time first, so "30 minutes" is never read as money.
   take(
     s,
@@ -211,20 +232,26 @@ export function extractLimits(text: string): { limits: Limits; rest: string; avo
   // Allergies and exclusions. Only the stated foods count, never the whole sentence.
   const allergens = new Set<string>();
   // Vegetarian dishes may contain dairy, so vegan is stricter than the diet alone.
-  if (/\bvegan\b/.test(s.t)) allergens.add('dairy');
   take(
     s,
     /\b(?:(?:i'?m|i am|we are|we're) )?(?:a )?(?:strictly )?vegan\b(?: (?:food|dish(?:es)?|options?))?/g,
-    () => (l.diet = 'veg'),
+    (m) => {
+      l.diet = 'veg';
+      allergens.add('dairy');
+      if (ABOUT_ME.test(m[0]!)) Object.assign(lasting, { diet: 'veg', allergens: ['dairy'] });
+    },
   );
   // A later item only belongs to the list when nothing but a separator follows it, so that
   // "allergic to peanuts, paneer curry please" does not turn paneer into an allergy.
   const item = '[a-z]+(?: (?:nuts?|milk|oil|seeds?|products?))?';
   const list = `((?:any |the )?${item}(?:\\s*(?:,|&|/|\\band\\b|\\bor\\b)+\\s*(?:and |or |no |any )?${item}(?=\\s*(?:[,&/.;!]|and\\b|or\\b|please\\b|pls\\b|thanks?\\b|$)))*)`;
-  const strict = (m: RegExpMatchArray) =>
-    normalizeAllergens(
+  const strict = (m: RegExpMatchArray) => {
+    const named = normalizeAllergens(
       m[1]!.split(/,|&|\/|\band\b|\bor\b/).filter((x) => !FILLER.has(x.trim().split(' ')[0]!)),
-    ).forEach((a) => allergens.add(a));
+    );
+    named.forEach((a) => allergens.add(a));
+    if (named.length) lasting.allergens = union(lasting.allergens, named);
+  };
   take(
     s,
     new RegExp(
@@ -277,6 +304,7 @@ export function extractLimits(text: string): { limits: Limits; rest: string; avo
           : /tarian/.test(w) && /egg/.test(w)
             ? 'eggetarian'
             : 'veg';
+      if (l.diet !== 'nonveg' && ABOUT_ME.test(m[0]!)) lasting.diet = l.diet;
     },
   );
   // "veg biryani" is both a diet and part of the dish name, so the word stays in the text.
@@ -294,7 +322,7 @@ export function extractLimits(text: string): { limits: Limits; rest: string; avo
     () => (l.minSpice = 4),
   );
   take(s, /\b(?:spicy|spicier|teekha|tikha|masaledar|chatpata)\b/g, () => (l.minSpice ??= 3));
-  return { limits: l, rest: s.t, avoid: [...avoid] };
+  return { limits: l, lasting, rest: s.t, avoid: [...avoid] };
 }
 
 const FILLER = new Set(
@@ -307,9 +335,8 @@ const FILLER = new Set(
    sure swap switch take tasty tell than thank thanks that the them then there these they thing things this those to too top total treat try up us usual very want was we well what what's whatever where which will
    with would yaar yes yummy you your yourself us under within rupees rs inr budget price priced cost costing minutes mins min hour total each per also another extra evening morning night afternoon time
    make it's lets let's do kindly mood wala wali hoon hu main hum per favourite favorite popular light heavy filling healthy big small large regular arrive arrives arriving reach ready
-   dikhao batao bata de do dijiye lao bhej bhejo aaj raat family kids husband wife mom dad colleagues office team thoda thodi sasta sasti saste zyada bahut aur else other different more nd rd double second first last previous again repeat eating having`.split(
-    /\s+/,
-  ),
+   dikhao batao bata de do dijiye lao bhej bhejo aaj raat family kids husband wife mom dad colleagues office team thoda thodi sasta sasti saste zyada bahut aur else other different more nd rd double second first last previous again repeat eating having
+   send sent ship drop home live update bill reduce increase raise lower course`.split(/\s+/),
 );
 
 const CATEGORY: [NonNullable<Parsed['category']>, RegExp][] = [
@@ -343,8 +370,23 @@ const PICK = new RegExp(
 const PICK_VALUES = [1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 5, 1, 2, 3, 4, 5, -1];
 
 /** A question about a dish rather than a request for one. */
-const ABOUT =
-  /\b(?:is|are) (?:it|this|that|these|the [a-z ]{2,40}?) (?:very |too |really |actually )?(?:spicy|hot|mild|veg(?:etarian)?|vegan|jain|non[- ]?veg|safe|(?:gluten|dairy|nut|egg)[- ]free)\b|\bhow (?:spicy|hot) (?:is|are)\b|\bdoes (?:it|this|that|the [a-z ]{2,40}?) (?:have|contain|include)\b|\bwhat(?:'?s| is) in (?:it|this|that)\b/;
+const QUALITY =
+  '(?:spicy|hot|mild|veg(?:etarian)?|vegan|jain|non[- ]?veg(?:etarian)?|safe|(?:gluten|dairy|nut|peanut|soy|egg)[- ]free)\\b';
+const THESE = '(?:it|this|that|these|those|them)';
+const ANY_IN = `\\b(?:(?:is|are) there )?any [a-z ]{2,30}? in ${THESE}\\b`;
+const ABOUT = new RegExp(
+  `\\b(?:is|are) (?:it|this|that|these|those|they|any of (?:these|those|them)|the [a-z ]{2,40}?) (?:very |too |really |actually )?${QUALITY}(?:(?: or | and |, ?)(?:is (?:it|this|that) )?(?:not )?${QUALITY})*|\\bhow (?:spicy|hot) (?:is|are)\\b|\\b(?:does|do) (?:it|this|that|these|those|they|any(?: of (?:these|those|them))?|the [a-z ]{2,40}?) (?:have|contain|include)\\b|\\bwhat(?:'?s| is) in ${THESE}\\b|\\bwhich (?:ones?|of ${THESE}) (?:have|has|contains?|includes?|(?:is|are) ${QUALITY})|${ANY_IN}`,
+  'g',
+);
+
+/** "8 pm", "at 7:30", "by 9", "tomorrow": times of day, as opposed to "in 30 minutes". */
+const CLOCK =
+  /\b(?:(?:at|by|around|before|after|till|until) )?\d{1,2}(?:[:.]\d{2})? ?(?:am|pm|a\.m\.?|p\.m\.?|o'?clock|baje)(?![a-z])|\b(?:at|by|around|before|after) (?:\d{1,2}:\d{2}\b|(?<!rat\w+ at )(?:1\d|2[0-3]|[1-9])(?=\s*(?:$|[,;!?]|\.(?!\d)|please\b)))|\b(?:for |by )?(?:tomorrow|the day after|next week|later today)\b/g;
+
+/** Restaurants are named like "Dosa Cafe 21". That number is no quantity, and neither is the one in "chicken 65". */
+const SHOP = '(?:cafe|co|corner|darbar|express|house|hub|junction|kitchen|point)';
+const NAMED_SHOP = new RegExp(`\\b(?:(?:from|at) )?((?!the |from |at )[a-z]+ ${SHOP} \\d{1,3})\\b`);
+const NOT_A_QUANTITY = new RegExp(`(?<=\\b${SHOP}) \\d{1,3}\\b|(?<=[a-z]) 65\\b`, 'g');
 
 export function words(t: string): string[] {
   return [
@@ -356,18 +398,86 @@ export function words(t: string): string[] {
   ].slice(0, 8);
 }
 
-export function parse(text: string): Parsed {
-  const full = norm(text);
-  const { limits, rest, avoid } = extractLimits(text);
+/** "Order a dosa and make it two" is a new order for two, not a change to the cart. */
+const ordersFirst = (t: string) => {
+  const before = /^(.*?)\bmake (?:it|that|them|this)\b/.exec(t)?.[1] ?? '';
+  return /\b(?:order|get|want|need|add|bring)\b/.test(before) && words(before).length > 0;
+};
+
+/** `expectsAddress`: Genie has just asked where to deliver. */
+export function parse(text: string, expectsAddress = false): Parsed {
+  const to = findDestination(text, expectsAddress);
+  const p = parseRequest(to ? to.rest : text);
+  if (!to) return p;
+  p.address = to.line;
+  p.place = to.place;
+  // Should an allergy ever be taken for part of an address, it still counts.
+  const inside = to.line ? extractLimits(to.line) : null;
+  if (inside?.limits.allergens)
+    p.limits.allergens = union(p.limits.allergens, inside.limits.allergens);
+  if (inside?.lasting.allergens)
+    p.lasting.allergens = union(p.lasting.allergens, inside.lasting.allergens);
+  const nothingElse =
+    ['order', 'refine', 'recommend'].includes(p.action) &&
+    !p.terms.length &&
+    !p.avoid.length &&
+    !p.category &&
+    !p.from &&
+    !p.relative &&
+    p.quantity === null &&
+    p.pick === null &&
+    !Object.keys(p.limits).length;
+  if (nothingElse) p.action = 'address';
+  return p;
+}
+
+/**
+ * Taking something back has to be the whole message. "Dairy is fine for my friend", "is dairy ok?"
+ * and "the paneer is fine" must never relax anything.
+ */
+const WAIT = '(?:(?:actually|sorry|ok(?:ay)?|no|oh|wait|hmm)[ ,]+)*';
+const I_AM = "(?:i'?m|i am|we'?re|we are)";
+const NOT_ALLERGIC = new RegExp(
+  `^${WAIT}(?:${I_AM} not allergic to ([a-z ,]+?)(?: any ?more| after all)?|i can eat ([a-z ,]+?)(?: now| again| after all)?|([a-z ,]+?) (?:is|are) (?:fine|ok|okay) (?:now|again|after all|for me)|(?:remove|drop|forget|lift|undo) (?:the |my )?([a-z ,]+?) (?:allergy|restriction))[.! ]*$`,
+);
+const NOT_THAT_DIET = new RegExp(
+  `^${WAIT}(?:${I_AM} not (?:an? )?(?:strict(?:ly)? |pure )?(?:veg(?:etarian)?|vegan|jain|egg[ei]tarian)(?: any ?more| after all)?|i (?:also |do )?eat (?:meat|non[- ]?veg|everything)(?: too| also| now)?)[.! ]*$`,
+);
+function takenBack(said: string): Parsed['takenBack'] {
+  const m = NOT_ALLERGIC.exec(said);
+  const foods = (m?.slice(1).find(Boolean) ?? '').split(/,|\band\b|\bor\b/).map((f) => f.trim());
+  return {
+    // More than a food's name means more was said: "not allergic to dairy but my son is".
+    allergens: foods.some((f) => f.split(' ').length > 2)
+      ? []
+      : // "I can eat spicy" is not about an allergy, but any food can follow "not allergic to".
+        /allerg|restriction/.test(m?.[0] ?? '')
+        ? normalizeAllergens(foods.filter(Boolean))
+        : foods.flatMap(allergensInText),
+    diet: NOT_THAT_DIET.test(said),
+  };
+}
+
+function parseRequest(text: string): Parsed {
+  const said = norm(text);
+  const full = said.replace(CLOCK, ' ; ');
+  // A question asks for nothing, but anything said around it still counts: "I'm allergic to nuts, is it safe?"
+  const back = takenBack(said);
+  const relaxes = back.diet || back.allergens.length > 0;
+  const { limits, lasting, rest, avoid } = extractLimits(relaxes ? '' : full.replace(ABOUT, ' ; '));
   const p: Parsed = {
-    action: 'order',
+    action: relaxes ? 'take_back' : 'order',
     limits,
+    lasting,
+    takenBack: back,
     avoid,
     quantity: null,
     category: null,
     terms: [],
     target: [],
     address: null,
+    place: null,
+    later: full !== said,
     sort: null,
     relative: null,
     pick: null,
@@ -376,6 +486,7 @@ export function parse(text: string): Parsed {
     light: /\b(light|healthy|halka)\b/.test(full),
     from: null,
   };
+  if (relaxes) return p;
   // "Ok 2" and "yes 2" say the same as "2".
   let t = rest.replace(/^(?:ok(?:ay)?|yes|yeah|haan?)[ ,]+(?=\d{1,2}(?: please)?[.! ]*$)/, '');
   // Taken out of the text at once, so the 2 in "option 2 please" is never read as two portions.
@@ -385,24 +496,8 @@ export function parse(text: string): Parsed {
     t = t.replace(pick[0], ' ; ');
   }
 
-  let addr =
-    /\b(?:deliver(?:y)?|send|ship|bring)(?: it| this| the order| my order)? (?:to|at) (?:my )?(.{3,200})$/i.exec(
-      text.trim(),
-    ) ?? /\baddress\b(?: (?:for this order))?\s*(?:to|is|:|as|=)\s*(.{3,200})$/i.exec(text.trim());
-  // "Deliver to me", or an address followed by another request, is not all address.
-  if (addr) {
-    const line = addr[1]!
-      .split(
-        /(?:,|;|\.|\band\b)\s*(?:then )?(?=(?:make|add|order|remove|swap|also|keep|please|get|cancel)\b)/i,
-      )[0]!
-      .replace(/[\s,.!]*\b(?:instead|please|pls|thanks|thank you|now|asap)[\s,.!]*$/i, '')
-      .trim();
-    addr = /^(?:me|us|here|home|(?:the )?office|work|(?:the )?same|(?:my )?place)\b/i.test(line)
-      ? null
-      : ([addr[0], line] as unknown as RegExpExecArray);
-  }
   const wantsAddress =
-    /\b(change|update|set|new|different|another|switch)\b.{0,25}\baddress\b|\baddress\b.{0,12}\b(change|badal)/.test(
+    /\b(change|update|set|new|different|another|switch)\b.{0,25}\baddress\b|\baddress\b.{0,12}\b(change|badal|wrong|incorrect|galat)/.test(
       full,
     );
 
@@ -423,6 +518,8 @@ export function parse(text: string): Parsed {
     );
   if (from && !/^(?:the |my |your )?(?:cart|order|menu)\b/.test(from[1]!))
     p.from = from[1]!.replace(/'s$/, '').trim();
+  p.from ??= NAMED_SHOP.exec(t)?.[1] ?? null;
+  const counted = t.replace(NOT_A_QUANTITY, ' ');
 
   // "Do" is two in Hindi and a helper verb in both languages, so it only counts in these phrases.
   const hindi =
@@ -439,17 +536,17 @@ export function parse(text: string): Parsed {
   const q =
     (hindi && [hindi[0], hindi[1] === 'do' ? '2' : hindi[1]!]) ??
     (two ? ['do', '2'] : null) ??
-    /\b(?:make (?:it|that|them|this)|change (?:it|that|quantity|the quantity) to|quantity(?: to|:)?|i (?:want|need)) (\d{1,2}|two|three|teen|four|five|six|seven|eight|nine|ten|double|one)\b(?! ?(?:min|rs|₹))/.exec(
-      t,
+    /\b(?:make (?:it|that|them|this)|(?:change|drop|reduce|lower|bring|increase|raise) (?:it|that|them|this|quantity|the quantity)(?: down| up)? to|quantity(?: to|:)?|i (?:want|need)) (\d{1,2}|two|three|teen|four|five|six|seven|eight|nine|ten|double|one)\b(?! ?(?:min|rs|₹))/.exec(
+      counted,
     ) ??
     new RegExp(
       `\\b(\\d{1,2}|${NUM_WORD}|a couple)(?: x| plates?(?: of)?| portions?(?: of)?| servings?(?: of)?| pieces?(?: of)?| of)? (?=[a-z])`,
-    ).exec(t) ??
-    /\bx ?(\d{1,2})\b/.exec(t) ??
-    /\bdo plates?\b/.exec(t) ??
+    ).exec(counted) ??
+    /\bx ?(\d{1,2})\b/.exec(counted) ??
+    /\bdo plates?\b/.exec(counted) ??
     new RegExp(
       `\\bfor (\\d{1,2}|${NUM_WORD})(?= people| persons?| guests?| of us|\\s*(?:[;,.!]|please\\b|$))`,
-    ).exec(t);
+    ).exec(counted);
   if (q)
     p.quantity = q[1] === undefined ? 2 : q[1] === 'double' || q[1] === 'a couple' ? 2 : num(q[1]);
 
@@ -481,24 +578,23 @@ export function parse(text: string): Parsed {
     return p;
   }
 
-  if (ABOUT.test(full)) {
+  const question = full.search(ABOUT);
+  if (question >= 0) {
     set('about');
-    // "Is it spicy?" is a question, not a wish for something spicy.
-    p.limits = {};
-    p.avoid = [];
     p.quantity = null;
+    // The dish is named in the question itself: "how spicy is the paneer roll?"
+    const asked = full.slice(question).split(/[,;.!?]/)[0]!;
     p.terms = words(
-      full.replace(/\b(?:spicy|hot|mild|veg\w*|jain|safe|contain|free|nuts?|dairy)\b/g, ' '),
+      asked
+        .replace(new RegExp(ANY_IN), ' ')
+        .replace(/\bwhich (?:ones?|of)\b/, ' ')
+        .replace(/\b(?:have|has|contains?|includes?|for|if)\b.*$/, '')
+        .replace(new RegExp(QUALITY, 'g'), ' '),
     );
     return p;
   }
 
-  if (addr && (wantsAddress || /\b(deliver|send|ship|bring)\b/.test(full))) {
-    set('address');
-    p.address = addr[1]!.replace(/[.!\s]+$/, '').replace(/^(?:the )?(?:address )/i, '');
-    if (!wantsAddress && words(t.replace(norm(p.address), ' ')).length) p.action = 'order';
-    if (p.action === 'order') t = t.replace(norm(addr[1]!), ' ');
-  } else if (wantsAddress) set('address');
+  if (wantsAddress) set('address');
   else if (
     (/\b(cancel|call off)\b/.test(full) && /\border\b/.test(full)) ||
     /^(?:please |no,? )*cancel(?: (?:it|that|this|everything|all|karo|kar do|please))*[.! ]*$/.test(
@@ -525,7 +621,7 @@ export function parse(text: string): Parsed {
   )
     set('clear');
   else if (
-    /^(?:(?:show|view|see|check|what'?s in|what is in|open)\b.{0,15}\b(?:cart|basket)|cart|my cart)\??$/.test(
+    /^(?:(?:show|view|see|check|what'?s in|what is in|open)\b.{0,15}\b(?:cart|basket|bill)|(?:bring|give|get)(?: me)? the bill|cart|my cart)\??$/.test(
       full,
     )
   )
@@ -547,10 +643,20 @@ export function parse(text: string): Parsed {
     p.terms = words(insteadOf ? swap[1]! : swap[2]!);
     return p;
   } else if (
+    p.quantity !== null &&
+    /\b(?:drop|reduce|lower|bring|increase|raise) (?:it|that|them|this|quantity|the quantity)(?: down| up)? to \w+\b/.test(
+      t,
+    )
+  )
+    set('set_quantity');
+  else if (
     /\b(?:remove|delete|drop|take (?:out|off)|hata ?(?:do|o)|nikal(?: do)?|get rid of)\b/.test(full)
   )
     set('remove');
-  else if (hindi || (/\b(?:make (?:it|that|them|this)|quantity)\b/.test(t) && p.quantity))
+  else if (
+    hindi ||
+    (/\b(?:make (?:it|that|them|this)|quantity)\b/.test(t) && p.quantity && !ordersFirst(t))
+  )
     set('set_quantity');
   else if (
     /^(?:hi|hello|hey|namaste|yo|good (?:morning|evening|afternoon))(?: (?:genie|there|yaar))?[\s!.]*$/.test(

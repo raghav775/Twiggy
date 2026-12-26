@@ -173,3 +173,54 @@ describe('request parsing', () => {
     });
   });
 });
+
+describe('what holds for the person, and what is taken back', () => {
+  it.each<[string, object]>([
+    ["I'm vegetarian and allergic to peanuts", { diet: 'veg', allergens: ['peanut'] }],
+    ['i am vegan, order a dosa', { diet: 'veg', allergens: ['dairy'] }],
+    ['I have a dairy allergy. chole please', { allergens: ['dairy'] }],
+    ['veg biryani without cheese', {}],
+    ['a vegan dish please', {}],
+  ])('%s', (text, lasting) => expect(parse(text).lasting).toEqual(lasting));
+  it.each<[string, string[], boolean]>([
+    ["I'm not allergic to dairy", ['dairy'], false],
+    ["actually, i'm not allergic to nuts or milk anymore", ['dairy', 'peanut', 'tree_nut'], false],
+    ['dairy is fine now', ['dairy'], false],
+    ['remove the peanut allergy', ['peanut'], false],
+    ['i can eat eggs', ['egg'], false],
+    ["I'm not vegetarian", [], true],
+    ['I eat meat', [], true],
+  ])('takes back: %s', (text, allergens, diet) => {
+    const p = parse(text);
+    expect({ ...p.takenBack, allergens: [...p.takenBack.allergens].sort() }).toEqual({
+      allergens,
+      diet,
+    });
+    expect(p.action).toBe('take_back');
+    expect(p.limits).toEqual({});
+  });
+  it.each([
+    'is dairy ok?',
+    'dairy is fine for my friend',
+    'the paneer is fine',
+    'i can eat spicy',
+    "I'm not allergic to dairy but my son is",
+    "I'm not allergic to dairy, my son is",
+    "order a lassi, I'm not allergic to anything",
+    'remove the paneer roll',
+    "I'm not vegetarian but my wife is",
+  ])('keeps every limit: %s', (text) =>
+    expect(parse(text).takenBack).toEqual({ allergens: [], diet: false }),
+  );
+  it.each([
+    'do any contain nuts?',
+    'are they vegan?',
+    'do these have milk?',
+    'which ones have gluten?',
+    'which of these are jain?',
+    'any nuts in these?',
+    'is there any egg in it?',
+  ])('is a question about the suggestions: %s', (text) =>
+    expect(parse(text)).toMatchObject({ action: 'about', limits: {}, terms: [] }),
+  );
+});

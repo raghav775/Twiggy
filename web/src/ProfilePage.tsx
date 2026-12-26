@@ -121,7 +121,7 @@ export function ProfilePage({
       <section className="space-y-3">
         <h2 className="text-xl font-bold">Use Twiggy from another assistant</h2>
         <p className="text-dim">
-          Create a token for a language model, Cursor or any MCP client and connect it to{' '}
+          Create a token for a desktop assistant, Cursor or any MCP client and connect it to{' '}
           <code className="text-ink break-all">{location.origin}/mcp</code>. Anyone with the token
           can order as you, so keep it private.
         </p>

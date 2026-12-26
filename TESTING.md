@@ -4,10 +4,10 @@
 | ----------- | -------------------------- | ----------------------------------------------------------------------- | -------------------- |
 | Unit        | `npm run test:unit`        | Domain rules, request parsing, dataset conversion, the evaluation judge | Nothing              |
 | Integration | `npm run test:integration` | API, MCP, Genie, groups and the official dataset, over real HTTP        | PostgreSQL           |
-| Browser     | `npm run test:e2e`         | 8 journeys, each on desktop and phone sizes                             | PostgreSQL, Chromium |
+| Browser     | `npm run test:e2e`         | 9 journeys, each on desktop and phone sizes                             | PostgreSQL, Chromium |
 | Evaluation  | `npm run eval`             | The 40 official requests                                                | PostgreSQL           |
 
-`npm test` runs the unit and integration suites together: 357 tests.
+`npm test` runs the unit and integration suites together: 471 tests.
 
 ## Setup
 
@@ -61,7 +61,7 @@ The simulated user says yes to a bill and otherwise takes the first suggestion. 
 | `--out name`      | Write to another file instead of `evals/results/latest`        |
 | `--verbose`       | Print each conversation                                        |
 
-**Reading the report.** The "Engine" line comes first for a reason. `rules` means no language model was involved, so cost is zero and the score describes the rules engine only. With `ANTHROPIC_API_KEY` set, the same command measures a language model, including tokens and estimated cost.
+**Reading the report.** The "Engine" line comes first for a reason. `rules` means no language model was involved, so cost is zero and the score describes the rules engine only. With `ANTHROPIC_API_KEY` and `GENIE_MODEL` set, the same command measures that model, including tokens and estimated cost. The cost reads "Unknown" for a model whose price is not on file.
 
 A full local run is also stored in the `eval_runs` and `eval_results` tables of the database in `DATABASE_URL`, so runs can be compared.
 

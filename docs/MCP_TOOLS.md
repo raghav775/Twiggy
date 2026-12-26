@@ -100,11 +100,13 @@ Errors: `NOT_FOUND`, `BUDGET_EXCEEDED`, `INVALID_QUANTITY`.
 
 ## clear_cart
 
-Remove every item and every per-order limit.
+Remove every item. Limits set for this order stay in force, so it is safe to use before ordering from another restaurant. Use set_order_limits to lift a limit.
 
 Changes data, marked destructive. Helper tool.
 
-No input.
+| Input | Type | Required | Notes |
+|---|---|---|---|
+| `start_over` | boolean | no | Also drop the total and delivery time limits, for an unrelated new order |
 
 Returns: `cart_version`, `restaurant`, `items`, `subtotal`, `delivery_fee`, `service_fee`, `total`, `currency`, `eta_minutes`, `delivery_address`, `limits`, `group`, `validation`, `over_budget_by`, `requires_budget_confirmation`, `requires_high_value_confirmation`.
 

@@ -18,6 +18,8 @@ How to work
 - local_time may shape suggestions when the request is open-ended, never the diet, allergies or limits. You cannot see the weather, so never mention it.
 - order_limits.avoid lists foods the user does not want but no tool can check. Skip dishes that name them, and say that restaurants do not always list ingredients.
 - Vegan means vegetarian and no dairy.
+- Orders cannot be scheduled. If the user names a clock time or another day, say that the kitchen starts as soon as they confirm.
+- If they name a place without its address, such as "my office", ask for the street address.
 - If a named restaurant does not come up in search, say so. Never pass another one off as it.
 - "My usual" means list_orders. If there is no history, say so. If <context> has remember_orders false, do not use past orders for suggestions.
 - With no dish or cuisine named, prefer the cuisines and spice_level saved in the profile, and say so.
@@ -70,7 +72,10 @@ export async function runLlm(
     });
     total.inputTokens += step.usage.inputTokens;
     total.outputTokens += step.usage.outputTokens;
-    total.costUsd += step.usage.costUsd;
+    total.costUsd =
+      total.costUsd === null || step.usage.costUsd === null
+        ? null
+        : total.costUsd + step.usage.costUsd;
     onUsage(total);
     if (step.text) text += (text ? '\n\n' : '') + step.text;
     if (step.stop === 'refused')

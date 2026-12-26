@@ -36,14 +36,19 @@ const Env = z.object({
   MCP_URL: z.url({ protocol: /^https?$/ }).optional(),
   GENIE_PROVIDER: z.enum(['auto', 'anthropic', 'rules']).default('auto'),
   ANTHROPIC_API_KEY: z.string().optional(),
-  GENIE_MODEL: z.string().default('opus-5-6'),
+  /** The model id to use. There is no default, because it decides both quality and cost. */
+  GENIE_MODEL: z.string().optional(),
   GENIE_EFFORT: z.enum(['low', 'medium', 'high']).default('medium'),
   GENIE_MAX_TOOL_CALLS: z.coerce.number().int().min(1).default(16),
   GENIE_TIMEOUT_MS: z.coerce.number().int().default(90_000),
   LOG_LEVEL: z.string().default('info'),
 });
 
-export type Config = z.infer<typeof Env> & { evalTokenEnabled: boolean };
+export type Config = z.infer<typeof Env> & {
+  evalTokenEnabled: boolean;
+  /** The language model Genie plans with, or null for the rules engine. */
+  genieModel: string | null;
+};
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = Env.safeParse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
@@ -51,8 +56,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(parsed.error)}`);
   }
   const c = parsed.data;
+  const usesModel =
+    c.GENIE_PROVIDER === 'anthropic' || (c.GENIE_PROVIDER === 'auto' && !!c.ANTHROPIC_API_KEY);
+  if (usesModel && !c.GENIE_MODEL)
+    throw new Error(
+      'Invalid environment configuration:\nGENIE_MODEL is not set. Set it to the id of the model Genie should use, or set GENIE_PROVIDER=rules to run without one.',
+    );
   return {
     ...c,
+    genieModel: usesModel ? c.GENIE_MODEL! : null,
     evalTokenEnabled: c.EVAL_TOKEN_ENABLED
       ? c.EVAL_TOKEN_ENABLED === 'true'
       : c.NODE_ENV !== 'production',

@@ -1,22 +1,22 @@
 import type pg from 'pg';
 import type { Config } from '../config.js';
-import { stricterDiet } from '../domain/diet.js';
+import { type Diet, stricterDiet } from '../domain/diet.js';
 import { AppError, notFound } from '../errors.js';
 import type { Log } from '../mcp/server.js';
+import { allergenLabel } from '../domain/allergens.js';
 import { mealTime } from '../domain/mealtime.js';
 import { cartOwner } from '../services/groups.js';
 import { getProfile } from '../services/auth.js';
 import { runLlm } from './llm.js';
-import { isConfirmation, isDecline, parse, type Parsed } from './nlu.js';
+import { isConfirmation, isDecline, type Limits, parse, type Parsed } from './nlu.js';
 import { AnthropicProvider } from './providers/anthropic.js';
 import type { LlmProvider, Usage } from './providers/types.js';
 import { cartText, runRules } from './rules.js';
 import { type GenieEvent, type GenieState, newState, Session } from './session.js';
 
 export function createProvider(c: Config): LlmProvider | null {
-  if (c.GENIE_PROVIDER === 'rules' || (c.GENIE_PROVIDER === 'auto' && !c.ANTHROPIC_API_KEY))
-    return null;
-  return new AnthropicProvider(c.GENIE_MODEL, c.GENIE_EFFORT, {
+  if (!c.genieModel) return null;
+  return new AnthropicProvider(c.genieModel, c.GENIE_EFFORT, {
     apiKey: c.ANTHROPIC_API_KEY,
     timeout: c.GENIE_TIMEOUT_MS,
   });
@@ -149,8 +149,12 @@ export class Genie {
       if (direct !== null) {
         [reply, engine] = [direct, 'confirmation'];
       } else {
-        const parsed = await this.recordLimits(s, o.userId);
-        if (parsed.action === 'usual' && !profile.remember_orders) {
+        const { parsed, failed } = await this.recordLimits(s, o.userId, profile);
+        if (failed) {
+          // Going on without a limit the user just gave could make the order unsafe.
+          reply = `I couldn't save that limit, so I haven't changed anything. ${failed}`;
+          engine = 'limits';
+        } else if (parsed.action === 'usual' && !profile.remember_orders) {
           reply =
             "You asked me not to use past orders for suggestions, so I won't look them up. You can change that in your profile, or tell me what you would like.";
           engine = 'preferences';
@@ -245,26 +249,82 @@ export class Genie {
   }
 
   /** Limits the user states are recorded with the server before any engine acts on the message. */
-  private async recordLimits(s: Session, userId: string): Promise<Parsed> {
-    const parsed = parse(s.userText);
+  private async recordLimits(
+    s: Session,
+    userId: string,
+    profile: { diet: Diet; allergens: string[] },
+  ): Promise<{ parsed: Parsed; failed: string | null }> {
+    const parsed = parse(s.userText, s.state.asked === 'address');
     const l = parsed.limits;
-    const st = s.state.limits;
+    const { lasting, limits: st } = s.state;
     const { rows } = await this.pool.query(
-      'SELECT EXISTS (SELECT 1 FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.user_id=$2 AND i.added_by=$1) AS has',
+      `SELECT constraints, EXISTS (SELECT 1 FROM cart_items i JOIN carts c ON c.id=i.cart_id WHERE c.user_id=$2 AND i.added_by=$1) AS has
+       FROM carts WHERE user_id=$1`,
       [userId, await cartOwner(this.pool, userId)],
     );
     const next: Record<string, unknown> = {};
+    // The limits belong to the cart. It may have been changed elsewhere, or by another conversation,
+    // and placing an order clears it, so what the user said about themselves is put back.
+    const saved = rows[0].constraints as Pick<Limits, 'diet' | 'allergens'> & {
+      max_total?: number | null;
+      max_eta_minutes?: number | null;
+    };
+    const had = saved.allergens?.length ?? 0;
+    for (const k of ['max_total', 'max_eta_minutes', 'diet', 'allergens'] as const) delete st[k];
+    if (saved.max_total != null) st.max_total = saved.max_total;
+    if (saved.max_eta_minutes != null) st.max_eta_minutes = saved.max_eta_minutes;
+    const diet = lasting.diet ? stricterDiet(lasting.diet, saved.diet) : saved.diet;
+    if (diet) st.diet = diet;
+    if (diet && diet !== saved.diet) next.diet = diet;
+    const allergens = merge(saved.allergens, lasting.allergens);
+    if (allergens.length) st.allergens = allergens;
+    if (allergens.length !== had) next.allergens = allergens;
+
+    const { allergens: freed, diet: anyDiet } = parsed.takenBack;
+    if (freed.length) {
+      lasting.allergens = (lasting.allergens ?? []).filter((a) => !freed.includes(a));
+      next.allergens = allergens.filter((a) => !freed.includes(a));
+      if (allergens.some((a) => !freed.includes(a))) st.allergens = next.allergens as string[];
+      else delete st.allergens;
+      const kept = freed.filter((a) => profile.allergens.includes(a)).map(allergenLabel);
+      s.notes.add(
+        kept.length
+          ? `Your profile lists an allergy to ${kept.join(' and ')}, so I'll keep leaving that out. You can change it in your profile.`
+          : `Okay, dishes with ${freed.map(allergenLabel).join(' and ')} are allowed again.`,
+      );
+    }
+    if (anyDiet) {
+      delete lasting.diet;
+      delete st.diet;
+      next.diet = null;
+      s.notes.add(
+        profile.diet === 'nonveg'
+          ? 'Okay, the menu is open to every diet again.'
+          : `Your profile says ${profile.diet}, so I'll keep to that. You can change it in your profile.`,
+      );
+    }
+    if (parsed.lasting.diet) lasting.diet = stricterDiet(parsed.lasting.diet, lasting.diet);
+    if (parsed.lasting.allergens)
+      lasting.allergens = merge(lasting.allergens, parsed.lasting.allergens);
+
     // "Add a drink under 100" limits the drink, not the whole order.
     const wholeOrder =
       !rows[0].has || parsed.action === 'refine' || (parsed.action === 'order' && !parsed.category);
     if (l.maxPrice !== undefined && wholeOrder) next.max_total = st.max_total = l.maxPrice;
     if (l.maxEta !== undefined) next.max_eta_minutes = st.max_eta_minutes = l.maxEta;
-    if (l.allergens)
-      next.allergens = st.allergens = [
-        ...new Set([...(st.allergens ?? []), ...l.allergens]),
-      ].sort();
-    if (l.diet === 'nonveg') st.nonveg_only = true;
-    else if (l.diet) {
+    if (l.allergens) next.allergens = st.allergens = merge(st.allergens, l.allergens);
+    if (l.diet === 'nonveg') {
+      st.nonveg_only = true;
+      // "Veg biryani" was about that dish. "I'm vegetarian" was about the user, and stays.
+      if (lasting.diet)
+        s.notes.add(
+          `You told me you eat ${lasting.diet}, so I'm keeping to that. If that has changed, say "I eat non-veg".`,
+        );
+      else if (st.diet) {
+        delete st.diet;
+        next.diet = null;
+      }
+    } else if (l.diet) {
       next.diet = st.diet = stricterDiet(l.diet, st.diet);
       delete st.nonveg_only;
     }
@@ -281,10 +341,14 @@ export class Genie {
       s.notes.add(
         `I'll skip dishes that name ${parsed.avoid.join(' or ')}, but restaurants don't always list ingredients, so please ask them if it matters.`,
       );
-    if (Object.keys(next).length) await s.call('set_order_limits', next);
-    return parsed;
+    if (!Object.keys(next).length) return { parsed, failed: null };
+    const r = await s.call('set_order_limits', next);
+    return { parsed, failed: r.ok ? null : r.error.message };
   }
 }
+
+const merge = (a: string[] | undefined, b: string[] | undefined) =>
+  [...new Set([...(a ?? []), ...(b ?? [])])].sort();
 
 /** A reply may only claim an order was placed when one really was. */
 export function truthful(reply: string, s: Pick<Session, 'placed' | 'trace'>): string {

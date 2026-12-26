@@ -6,7 +6,7 @@ Twiggy Genie is one Node process (a modular monolith) on PostgreSQL. It serves t
 flowchart TB
   subgraph Clients
     WEB[Genie web app<br/>React]
-    EXT[desktop assistants, Cursor,<br/>any MCP client]
+    EXT[Desktop assistants, Cursor,<br/>any MCP client]
     API[API clients and evals]
   end
   subgraph Server[Node process]
@@ -18,7 +18,7 @@ flowchart TB
     DOM[Domain rules: diet, allergens, pricing,<br/>ETA, hours, lifecycle<br/>src/domain]
     SIM[Order simulator<br/>every 2 s]
   end
-  LLM[model API<br/>optional]
+  LLM[Model API<br/>optional]
   DB[(PostgreSQL)]
   WEB -->|cookie| HTTP
   API -->|bearer| HTTP
@@ -119,10 +119,12 @@ The fingerprint covers dishes, quantities, notes, unit prices, fees, total and a
 1. A plain yes or no to the preview directly above is handled in code.
 2. Limits in the message (budget, time, diet, allergies) are recorded with `set_order_limits` before any engine acts.
 3. An engine plans the tool calls:
-   - **A language model** (`llm.ts`) when `ANTHROPIC_API_KEY` is set: at most 12 steps and `GENIE_MAX_TOOL_CALLS` calls.
+   - **A language model** (`llm.ts`) when `ANTHROPIC_API_KEY` and `GENIE_MODEL` are set: at most 12 steps and `GENIE_MAX_TOOL_CALLS` calls.
    - **Rules** (`rules.ts`): a deterministic planner for English and Hinglish, used when no key is set or the model fails before changing anything.
 4. Every call goes through `Session.call`, which talks to `/mcp`, applies the gate and records the visible trace.
 5. A reply that claims an order was placed when none was is corrected before it is shown.
+
+Limits belong to the cart. Changing restaurants keeps all of them, starting over drops only the total and the time, and a new conversation takes over what is there. What a user says about themselves ("I'm allergic to dairy", "I'm vegetarian") also outlives the order: Genie puts it back on the cart until they take it back in so many words.
 
 Conversation state (stage, limits, last options, pending confirmation) lives in PostgreSQL. The confirmation id never reaches the model.
 

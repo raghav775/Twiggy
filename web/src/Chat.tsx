@@ -72,6 +72,7 @@ export function Chat({
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const recognition = useRef<Recognition | null>(null);
   const end = useRef<HTMLDivElement>(null);
 
@@ -90,6 +91,14 @@ export function Chat({
   }, [msgs, busy]);
 
   async function open(next: string) {
+    setLoadError('');
+    try {
+      await load(next);
+    } catch (e) {
+      setLoadError(e instanceof ApiError ? e.message : 'That conversation could not be opened.');
+    }
+  }
+  async function load(next: string) {
     const c = await api<{ messages: { role: Msg['role']; content: string; meta: Meta }[] }>(
       'GET',
       `/api/genie/conversations/${next}`,
@@ -117,6 +126,8 @@ export function Chat({
       if (!body || busy) return;
       setBusy(true);
       setText('');
+      const aloud = spoken.current;
+      spoken.current = false;
       setMsgs((m) => [
         ...m,
         { role: 'user', content: body, tools: [], meta: {} },
@@ -140,8 +151,7 @@ export function Chat({
           } else if (event === 'done') {
             const d = data as { reply: string; meta: Meta };
             patch((m) => ({ ...m, content: d.reply, meta: d.meta, pending: false }));
-            if (spoken.current) sayAloud(d.reply);
-            spoken.current = false;
+            if (aloud) sayAloud(d.reply);
           }
         });
       } catch (e) {
@@ -193,7 +203,9 @@ export function Chat({
           className="field max-w-64 py-1 text-sm"
           value={id ?? ''}
           onChange={(e) =>
-            e.target.value ? void open(e.target.value) : (setId(null), setMsgs([]))
+            e.target.value
+              ? void open(e.target.value)
+              : (setId(null), setMsgs([]), setLoadError(''))
           }
           disabled={busy}
         >
@@ -204,6 +216,7 @@ export function Chat({
             </option>
           ))}
         </select>
+        {loadError && <Notice>{loadError}</Notice>}
       </div>
       <div
         className="min-h-0 flex-1 overflow-y-auto pb-4"
