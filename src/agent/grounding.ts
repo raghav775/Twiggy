@@ -1,3 +1,4 @@
+import { allergensInText } from '../domain/allergens.js';
 import { rupees, SERVICE_FEE_PAISE, HIGH_VALUE_PAISE } from '../domain/pricing.js';
 import type { Option } from './session.js';
 
@@ -109,6 +110,36 @@ export class Amounts {
   }
 }
 
+/** Words that may stand between a dish and what is said of it. A "not", a "you" or a new clause ends the claim. */
+const GAP =
+  '(?:(?!(?:not?|non|isn|aren|doesn|don|never|nor|you|your|since|because|as|but|so|if|for|instead|or|while|than|with|contains|out) )\\S+ ){0,6}';
+const claims = (what: string) => new RegExp(` dish (?:${GAP}(?:${what}) | dish)|(?:${what}) dish `);
+const IS_VEG = claims('veg|vegetarian|vegan');
+const IS_JAIN = claims('jain');
+/** "is peanut free", "has no peanuts", "made without milk". */
+const IS_FREE_OF = new RegExp(
+  ` dish (?:${GAP}(\\S+(?: nut)?) free |${GAP}?(?:has|have|contains|is|are|made|with|comes) (?:\\S+ )?(?:no|zero|without|free of|free from) (\\S+(?: nuts?)?) )`,
+);
+
+/** The dish a sentence calls safer than the record does, if it does. Each one is checked, whoever the reader is. */
+function misdescribed(sentence: string, dishes: Option[]): boolean {
+  let text = plain(sentence);
+  for (const d of dishes)
+    for (const name of [d.name, base(d.name)]) text = text.replaceAll(plain(name), ' dish ');
+  text = text.replace(/^ (?:it|this|that|these|they) /, ' dish ').replace(/ s /g, ' ');
+  // With several dishes in a sentence, the words cannot be tied to one. It has to be wrong about them all.
+  return dishes.every((d) => {
+    if (d.diet !== 'veg' && IS_VEG.test(text)) return true;
+    if (d.jain === false && IS_JAIN.test(text)) return true;
+    const free = IS_FREE_OF.exec(text);
+    const what = allergensInText(free?.[1] ?? free?.[2] ?? '');
+    if (!what.length) return false;
+    return (
+      !d.allergens || d.allergens_known === false || what.some((a) => d.allergens!.includes(a))
+    );
+  });
+}
+
 export interface Grounded {
   text: string;
   /** What the reply suggests, in the order it does, for the cards in the app. */
@@ -135,8 +166,12 @@ export function ground(
   known: Option[],
   amounts: Amounts,
   line: (o: Option, n: number) => string,
+  /** Every dish a tool described. More than may be suggested. */
+  record: Option[] = known,
 ): Grounded {
   reply = typed(reply);
+  /** The dish that "it" stands for. */
+  let topic: Option[] = [];
   const listed: Option[] = [];
   const loose: Option[] = [];
   const removed: string[] = [];
@@ -157,6 +192,10 @@ export function ground(
     }
     const kept = l.split(/(?<=[.!?])\s+(?=\S)/).filter((sentence) => {
       const bad = amounts.unsupported(sentence);
+      const about = mentioned(sentence, record, reply);
+      if (about.length) topic = about;
+      else if (!/^(?:it|this|that|these|they)\b/i.test(sentence)) topic = [];
+      if (topic.length && misdescribed(sentence, topic)) bad.push(sentence.trim().slice(0, 120));
       removed.push(...bad);
       return !bad.length;
     });

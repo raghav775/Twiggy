@@ -44,6 +44,8 @@ export async function migrate(pool: pg.Pool): Promise<string[]> {
   const applied: string[] = [];
   const lock = await pool.connect();
   try {
+    // Another instance may be migrating or loading data. Waiting for it is normal, however long it takes.
+    await lock.query('SET statement_timeout = 0');
     await lock.query('SELECT pg_advisory_lock(727001)');
     await lock.query(
       'CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())',
@@ -61,8 +63,8 @@ export async function migrate(pool: pg.Pool): Promise<string[]> {
       applied.push(f);
     }
   } finally {
-    await lock.query('SELECT pg_advisory_unlock(727001)').catch(() => undefined);
-    lock.release();
+    // Ending the connection gives up the lock and the setting above, whatever state it is in.
+    lock.release(true);
   }
   return applied;
 }

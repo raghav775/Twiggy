@@ -29,6 +29,7 @@ services:
       # Loads the official dataset on the first start.
       - key: SEED_ON_START
         value: 'true'
+      # Render's own header names the visitor (src/http/client-address.ts). This is the fallback.
       - key: TRUST_PROXY_HOPS
         value: '1'
       # Evaluators send this secret as x-eval-secret. Copy it from the service's Environment page.

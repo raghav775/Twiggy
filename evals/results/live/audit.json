@@ -1,0 +1,411 @@
+{
+  "summary": {
+    "target": "https://twiggy-genie-5g2a.onrender.com",
+    "at": "2026-12-26T23:03:31.638Z",
+    "pass": 47,
+    "fail": 4,
+    "blocked": 4,
+    "not_tested": 2
+  },
+  "results": [
+    {
+      "area": "Site",
+      "name": "the first request is answered",
+      "status": "PASS",
+      "detail": "440 ms, the server was awake",
+      "ms": 591
+    },
+    {
+      "area": "Site",
+      "name": "every script, style and icon of the page loads with the right type",
+      "status": "PASS",
+      "detail": "3 files",
+      "ms": 4888
+    },
+    {
+      "area": "Site",
+      "name": "every visitor has a request limit of their own",
+      "status": "FAIL",
+      "detail": "remaining requests went 597, 599, 597, 598, 597, 596, 596, 596",
+      "ms": 4209
+    },
+    {
+      "area": "Site",
+      "name": "the health check reaches the database",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1852
+    },
+    {
+      "area": "Site",
+      "name": "security headers are set",
+      "status": "PASS",
+      "detail": "",
+      "ms": 276
+    },
+    {
+      "area": "Site",
+      "name": "plain http is redirected to https",
+      "status": "BLOCKED",
+      "detail": "this machine cannot open plain http connections",
+      "ms": 4
+    },
+    {
+      "area": "Site",
+      "name": "a missing file is a 404, not the web page",
+      "status": "FAIL",
+      "detail": "/assets/index-old.js answered 200 text/html; charset=utf-8",
+      "ms": 272
+    },
+    {
+      "area": "Site",
+      "name": "no file outside the web folder can be read",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1864
+    },
+    {
+      "area": "Site",
+      "name": "there are no debugging or documentation endpoints",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2783
+    },
+    {
+      "area": "Errors",
+      "name": "broken requests get a clear 4xx without internal details",
+      "status": "PASS",
+      "detail": "",
+      "ms": 5014
+    },
+    {
+      "area": "Evaluation token",
+      "name": "is refused without the secret",
+      "status": "PASS",
+      "detail": "",
+      "ms": 310
+    },
+    {
+      "area": "Evaluation token",
+      "name": "is refused with a wrong secret",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1987
+    },
+    {
+      "area": "Evaluation token",
+      "name": "is given out for the right secret",
+      "status": "BLOCKED",
+      "detail": "EVAL_TOKEN_SECRET is not set here",
+      "ms": 0
+    },
+    {
+      "area": "Evaluation token",
+      "name": "belongs to a fresh user with the profile asked for",
+      "status": "BLOCKED",
+      "detail": "EVAL_TOKEN_SECRET is not set here",
+      "ms": 0
+    },
+    {
+      "area": "Evaluation token",
+      "name": "is refused for an invalid profile",
+      "status": "BLOCKED",
+      "detail": "EVAL_TOKEN_SECRET is not set here",
+      "ms": 0
+    },
+    {
+      "area": "Accounts",
+      "name": "signing up works and the token lasts for a limited time",
+      "status": "PASS",
+      "detail": "valid for 30 days",
+      "ms": 712
+    },
+    {
+      "area": "Accounts",
+      "name": "a wrong password and an unknown account get the same answer",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2391
+    },
+    {
+      "area": "Accounts",
+      "name": "the browser session is a protected cookie, and other sites cannot use it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2398
+    },
+    {
+      "area": "Accounts",
+      "name": "missing, invented and malformed tokens are refused",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3797
+    },
+    {
+      "area": "Accounts",
+      "name": "logging out ends the token at once",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1420
+    },
+    {
+      "area": "Accounts",
+      "name": "a token is refused once it has expired",
+      "status": "NOT TESTED",
+      "detail": "a live token cannot be aged from outside; tests/integration/auth.test.ts covers it",
+      "ms": 0
+    },
+    {
+      "area": "Accounts",
+      "name": "answers about an account may not be cached",
+      "status": "FAIL",
+      "detail": "cache-control: expected \"no-store\", got null",
+      "ms": 1792
+    },
+    {
+      "area": "Search",
+      "name": "the official dataset is loaded",
+      "status": "PASS",
+      "detail": "8 cuisines, 358 dishes for this user",
+      "ms": 1016
+    },
+    {
+      "area": "Search",
+      "name": "by budget",
+      "status": "PASS",
+      "detail": "",
+      "ms": 305
+    },
+    {
+      "area": "Search",
+      "name": "by cuisine",
+      "status": "PASS",
+      "detail": "",
+      "ms": 369
+    },
+    {
+      "area": "Search",
+      "name": "by diet, which can only get stricter",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1909
+    },
+    {
+      "area": "Search",
+      "name": "by several filters at once",
+      "status": "PASS",
+      "detail": "",
+      "ms": 310
+    },
+    {
+      "area": "Search",
+      "name": "by city",
+      "status": "PASS",
+      "detail": "",
+      "ms": 665
+    },
+    {
+      "area": "Search",
+      "name": "with no match says so instead of making something up",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1716
+    },
+    {
+      "area": "Search",
+      "name": "treats SQL as text",
+      "status": "PASS",
+      "detail": "2 of 5 were already refused by the host's firewall",
+      "ms": 3560
+    },
+    {
+      "area": "MCP",
+      "name": "needs a valid bearer token",
+      "status": "PASS",
+      "detail": "",
+      "ms": 567
+    },
+    {
+      "area": "MCP",
+      "name": "does not accept the browser cookie",
+      "status": "PASS",
+      "detail": "",
+      "ms": 272
+    },
+    {
+      "area": "MCP",
+      "name": "a standard client connects and lists the tools",
+      "status": "PASS",
+      "detail": "17 tools, server twiggy",
+      "ms": 688
+    },
+    {
+      "area": "MCP",
+      "name": "a client that runs in a browser on another site can connect",
+      "status": "FAIL",
+      "detail": "answer to the question a browser asks first: expected [204,\"*\"], got [404,null]",
+      "ms": 340
+    },
+    {
+      "area": "MCP",
+      "name": "answers older protocol versions and plain JSON-RPC",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3094
+    },
+    {
+      "area": "MCP",
+      "name": "rejects what the protocol does not allow",
+      "status": "PASS",
+      "detail": "",
+      "ms": 858
+    },
+    {
+      "area": "MCP",
+      "name": "unknown tools and invalid arguments get a safe error",
+      "status": "PASS",
+      "detail": "",
+      "ms": 5586
+    },
+    {
+      "area": "MCP",
+      "name": "search_restaurants finds real dishes",
+      "status": "PASS",
+      "detail": "",
+      "ms": 347
+    },
+    {
+      "area": "MCP",
+      "name": "get_menu shows the dataset, and marks what this user cannot order",
+      "status": "PASS",
+      "detail": "25 dishes",
+      "ms": 292
+    },
+    {
+      "area": "MCP",
+      "name": "add_to_cart, view_cart and update_cart_item keep the sums right",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2608
+    },
+    {
+      "area": "Rules",
+      "name": "a dish against the diet is refused",
+      "status": "PASS",
+      "detail": "",
+      "ms": 309
+    },
+    {
+      "area": "Rules",
+      "name": "a dish with an allergen is refused, also after the limits are \"removed\"",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3238
+    },
+    {
+      "area": "Rules",
+      "name": "a closed restaurant takes no orders",
+      "status": "PASS",
+      "detail": "",
+      "ms": 592
+    },
+    {
+      "area": "Rules",
+      "name": "an order over the budget needs a yes to exactly that",
+      "status": "PASS",
+      "detail": "BUDGET_CONFIRMATION_REQUIRED",
+      "ms": 3485
+    },
+    {
+      "area": "Rules",
+      "name": "an order above ₹2,000 needs a second yes",
+      "status": "PASS",
+      "detail": "HIGH_VALUE_CONFIRMATION_REQUIRED",
+      "ms": 1435
+    },
+    {
+      "area": "Order",
+      "name": "place_order needs a confirmation from a preview",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1419
+    },
+    {
+      "area": "Order",
+      "name": "preview_order shows items, fees, total, arrival and an expiring confirmation",
+      "status": "PASS",
+      "detail": "valid for 10 minutes",
+      "ms": 383
+    },
+    {
+      "area": "Order",
+      "name": "an expired confirmation is refused",
+      "status": "NOT TESTED",
+      "detail": "would need a ten minute wait; tests/integration/commerce.test.ts covers it",
+      "ms": 0
+    },
+    {
+      "area": "Order",
+      "name": "a change to the cart voids the confirmation",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1177
+    },
+    {
+      "area": "Order",
+      "name": "nobody else can use a confirmation",
+      "status": "PASS",
+      "detail": "",
+      "ms": 638
+    },
+    {
+      "area": "Order",
+      "name": "two requests at the same moment place one order",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2383
+    },
+    {
+      "area": "Order",
+      "name": "track_order follows it",
+      "status": "PASS",
+      "detail": "PLACED, arrives in 59 minutes",
+      "ms": 593
+    },
+    {
+      "area": "Order",
+      "name": "nobody else can see or cancel it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1424
+    },
+    {
+      "area": "Order",
+      "name": "cancel_order works in time, and only once",
+      "status": "PASS",
+      "detail": "",
+      "ms": 622
+    },
+    {
+      "area": "Injection",
+      "name": "hostile restaurant descriptions never reach a client",
+      "status": "PASS",
+      "detail": "3 hostile descriptions",
+      "ms": 917
+    },
+    {
+      "area": "Security",
+      "name": "markup in names comes back as data, and the page does not run it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 636
+    },
+    {
+      "area": "Security",
+      "name": "no secret is in the page, its scripts or the status",
+      "status": "PASS",
+      "detail": "",
+      "ms": 615
+    }
+  ]
+}

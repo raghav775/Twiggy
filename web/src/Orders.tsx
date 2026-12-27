@@ -43,11 +43,20 @@ function OrderCard({ initial }: { initial: Order }) {
   const { order_id } = o;
   useEffect(() => {
     if (!active) return;
-    const es = new EventSource(`/api/orders/${order_id}/events`);
-    es.addEventListener('order', (e) =>
-      setOrder(JSON.parse((e as MessageEvent<string>).data) as Order),
-    );
-    return () => es.close();
+    let es: EventSource;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const follow = () => {
+      es = new EventSource(`/api/orders/${order_id}/events`);
+      es.addEventListener('order', (e) =>
+        setOrder(JSON.parse((e as MessageEvent<string>).data) as Order),
+      );
+      // Browsers reconnect after a dropped line, but not after an error page from a server that is restarting.
+      es.onerror = () => {
+        if (es.readyState === EventSource.CLOSED) again = setTimeout(follow, 5000);
+      };
+    };
+    follow();
+    return () => (es.close(), clearTimeout(again));
   }, [active, order_id]);
 
   const reached = new Map(o.status_history.map((h) => [h.status, h.at]));

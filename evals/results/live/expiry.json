@@ -1,0 +1,19 @@
+{
+  "summary": {
+    "target": "https://twiggy-genie-5g2a.onrender.com",
+    "at": "2026-12-26T23:01:08.946Z",
+    "pass": 1,
+    "fail": 0,
+    "blocked": 0,
+    "not_tested": 0
+  },
+  "results": [
+    {
+      "area": "Order",
+      "name": "an expired confirmation is refused",
+      "status": "PASS",
+      "detail": "CONFIRMATION_EXPIRED after 10 minutes on https://twiggy-genie-5g2a.onrender.com",
+      "ms": 616293
+    }
+  ]
+}

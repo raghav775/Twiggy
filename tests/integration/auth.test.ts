@@ -235,6 +235,40 @@ describe('rate limits cannot be dodged with made-up tokens', () => {
     expect(await from('203.0.113.10')).toBe(200);
     await p.stop();
   });
+  it('counts each visitor on their own when the host names them in a header of its own', async () => {
+    // As measured on Render: the last forwarded address belongs to the host and changes per request.
+    const p = await startServer({
+      RATE_LIMIT_PER_MINUTE: '3',
+      TRUST_PROXY_HOPS: '1',
+      RENDER: 'true',
+    });
+    let n = 0;
+    const from = async (visitor: string | null) =>
+      (
+        await p.api('POST', '/api/eval/token', {
+          headers: {
+            'x-forwarded-for': `198.51.100.7, 172.70.0.${++n % 2}`,
+            ...(visitor ? { 'cf-connecting-ip': visitor } : {}),
+          },
+          body: { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 },
+        })
+      ).status;
+    const several = async (visitor: string | null, times: number) => {
+      const codes = [];
+      for (let i = 0; i < times; i++) codes.push(await from(visitor));
+      return codes;
+    };
+    expect(await several('203.0.113.9', 4)).toEqual([200, 200, 200, 429]);
+    expect(await several('203.0.113.10', 1)).toEqual([200]);
+    // One IPv6 customer owns a whole /64 and can use a new address for every request.
+    expect(await several('2001:db8:1:2::1', 3)).toEqual([200, 200, 200]);
+    expect(await several('2001:db8:1:2:ffff::9', 1)).toEqual([429]);
+    expect(await several('2001:db8:1:3::1', 1)).toEqual([200]);
+    // Nonsense and a missing header fall back to the forwarded address.
+    expect(await several('not an address', 1)).toEqual([200]);
+    expect(await several(null, 1)).toEqual([200]);
+    await p.stop();
+  });
   it('stops an address that keeps presenting invalid tokens, on the API and on MCP', async () => {
     const codes = new Set<number>();
     for (let i = 0; i < 30; i++)

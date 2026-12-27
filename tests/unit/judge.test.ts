@@ -71,7 +71,7 @@ describe('evaluation report', () => {
     pass: true,
     official_pass: true,
   });
-  const meta = { target: 'test', dataset_sha256: 'x', at: 'now' };
+  const meta = { target: 'test', users: 'evaluation token', dataset_sha256: 'x', at: 'now' };
   it('adds up the cost, and says so when it is unknown instead of reporting zero', () => {
     expect(summarise([result(0.25)], meta).cost_usd).toEqual({ total: 0.75, per_success: 0.75 });
     const unknown = summarise([result(null)], meta);

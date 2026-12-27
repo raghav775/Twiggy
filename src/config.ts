@@ -17,6 +17,15 @@ const Env = z.object({
   ALLOWED_ORIGINS: z.string().default(''),
   /** Reverse proxies in front of the app. Exactly this many X-Forwarded-For hops are believed. */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  /**
+   * A header in which the host names the visitor, for hosts whose own proxies hide the address.
+   * Only for headers that the host sets itself and refuses from clients. Known for Render.
+   */
+  CLIENT_IP_HEADER: z
+    .string()
+    .regex(/^[a-z0-9-]+$/i)
+    .transform((h) => h.toLowerCase())
+    .optional(),
   /** Off unless explicitly enabled in production; on elsewhere. */
   EVAL_TOKEN_ENABLED: z.enum(['true', 'false']).optional(),
   /** When set, POST /api/eval/token requires a matching x-eval-secret header. */
@@ -47,6 +56,11 @@ const Env = z.object({
   GENIE_TIMEOUT_MS: z.coerce.number().int().min(1000).default(90_000),
   /** One request to a model. A provider that takes longer is skipped. */
   GENIE_REQUEST_TIMEOUT_MS: z.coerce.number().int().min(100).default(30_000),
+  /**
+   * How many messages an hour one user may send to a language model. After that the rules engine answers.
+   * A free tier is shared by every visitor, so one of them must not be able to use it all up.
+   */
+  GENIE_MODEL_MESSAGES_PER_HOUR: z.coerce.number().int().min(0).default(60),
   /** How long one turn may wait for a rate limit to pass before the rules engine takes over. */
   GENIE_RATE_LIMIT_WAIT_MS: z.coerce.number().int().min(0).default(15_000),
   LOG_LEVEL: z.string().default('info'),
@@ -62,10 +76,22 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(parsed.error)}`);
   }
   const c = parsed.data;
+  // Render sets RENDER=true. Every request there comes through Cloudflare, which writes this header.
+  const visitorHeader = c.CLIENT_IP_HEADER ?? (env.RENDER === 'true' ? 'cf-connecting-ip' : null);
   return {
     ...c,
+    ...(visitorHeader ? { CLIENT_IP_HEADER: visitorHeader } : {}),
     evalTokenEnabled: c.EVAL_TOKEN_ENABLED
       ? c.EVAL_TOKEN_ENABLED === 'true'
       : c.NODE_ENV !== 'production',
   };
+}
+
+/** Settings that work but leave a public server more open than its owner may expect. */
+export function settingsToFix(c: Config): string[] {
+  return c.NODE_ENV === 'production' && c.evalTokenEnabled && !c.EVAL_TOKEN_SECRET
+    ? [
+        'POST /api/eval/token is on without EVAL_TOKEN_SECRET, so anyone can create evaluation users. Set the secret, or EVAL_TOKEN_ENABLED=false.',
+      ]
+    : [];
 }

@@ -197,6 +197,8 @@ for (const [canon, names] of Object.entries(TABLE)) {
   ALIAS.set(canon, canon);
   for (const n of names) ALIAS.set(n, canon);
 }
+/** Every name in the table, as alternatives for a pattern. */
+export const ALLERGEN_WORDS = [...ALIAS.keys()].sort((a, b) => b.length - a.length).join('|');
 /** Generic terms that cover more than one canonical allergen. */
 const GROUPS: Record<string, string[]> = {
   nut: ['tree_nut', 'peanut'],
@@ -240,7 +242,10 @@ export function normalizeAllergen(raw: string): string[] {
   const group = GROUPS[s];
   if (group) return group;
   const direct = ALIAS.get(s) ?? ALIAS.get(s.replace(/s$/, ''));
-  return [direct ?? s.replace(/ /g, '_')];
+  if (direct) return [direct];
+  // "Peanut butter" and "soy milk" are no names of allergens, but they do say which one is meant.
+  const implied = allergensInText(s);
+  return implied.length ? implied : [s.replace(/ /g, '_')];
 }
 
 export function normalizeAllergens(raw: readonly string[]): string[] {

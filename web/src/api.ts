@@ -140,33 +140,87 @@ export class ApiError extends Error {
   }
 }
 const HEADERS = { 'x-twiggy-client': 'web' };
+/** A free host needs about a minute to wake a sleeping server, and holds the request meanwhile. */
+const PATIENCE_MS = 100_000;
 
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** Aborts when nothing has happened for a while. AbortSignal.timeout cannot be put back to zero. */
+function patience() {
+  const abort = new AbortController();
+  const wait = () => setTimeout(() => abort.abort(), PATIENCE_MS);
+  let timer = wait();
+  return {
+    signal: abort.signal,
+    again: () => {
+      clearTimeout(timer);
+      timer = wait();
+    },
+    done: () => clearTimeout(timer),
+  };
+}
+
+let signedOut = () => {};
+/** Called when the server no longer knows this session, whichever request finds out. */
+export const onSignedOut = (fn: () => void) => void (signedOut = fn);
+
+async function send(path: string, init: RequestInit): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(path, init);
+  } catch {
+    throw new ApiError(
+      0,
+      'OFFLINE',
+      init.method === 'GET'
+        ? 'Twiggy could not be reached. Check your connection and try again.'
+        : 'Twiggy did not answer. Check your cart and orders before you try again.',
+    );
+  }
+  if (res.ok) return res;
+  const data = await res.json().catch(() => null);
+  if (res.status === 401 && !path.startsWith('/api/auth/')) signedOut();
+  // Twiggy explains its errors. One without an explanation comes from the host in front of it.
+  if (!data?.error && res.status >= 502 && res.status <= 504)
+    throw new ApiError(
+      res.status,
+      'STARTING',
+      'Twiggy is starting up. Give it a minute, then try again.',
+    );
+  throw new ApiError(
+    res.status,
+    data?.error?.code ?? 'ERROR',
+    data?.error?.message ?? 'Something went wrong. Please try again.',
+  );
+}
+
+export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const limit = patience();
+  try {
+    const res = await send(path, {
       method,
+      signal: limit.signal,
       headers: {
         ...HEADERS,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
-  } catch {
-    throw new ApiError(
-      0,
-      'OFFLINE',
-      'Twiggy could not be reached. Check your connection and try again.',
-    );
+    return (res.status === 204 ? null : await res.json().catch(() => null)) as T;
+  } finally {
+    limit.done();
   }
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok)
-    throw new ApiError(
-      res.status,
-      data?.error?.code ?? 'ERROR',
-      data?.error?.message ?? 'Something went wrong. Please try again.',
-    );
-  return data as T;
+}
+
+/** Reads something, and keeps trying for a while when the server is only just starting. */
+export async function whenAwake<T>(path: string): Promise<T> {
+  const until = Date.now() + PATIENCE_MS;
+  for (;;) {
+    try {
+      return await api<T>('GET', path);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === 'STARTING') || Date.now() > until) throw e;
+      await new Promise((ok) => setTimeout(ok, 3000));
+    }
+  }
 }
 
 /** Sends a chat message and hands over each server-sent event as it arrives. */
@@ -175,44 +229,44 @@ export async function streamTurn(
   text: string,
   on: (event: string, data: never) => void,
 ): Promise<void> {
-  const res = await fetch(`/api/genie/conversations/${id}/messages`, {
-    method: 'POST',
-    headers: { ...HEADERS, accept: 'text/event-stream', 'content-type': 'application/json' },
-    body: JSON.stringify({ text }),
-  });
-  if (!res.ok || !res.body) {
-    const data = await res.json().catch(() => null);
-    throw new ApiError(
-      res.status,
-      data?.error?.code ?? 'ERROR',
-      data?.error?.message ?? 'Genie could not answer. Please try again.',
-    );
-  }
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
-  let finished = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += value;
-    for (let i = buffer.indexOf('\n\n'); i >= 0; i = buffer.indexOf('\n\n')) {
-      const frame = buffer.slice(0, i);
-      buffer = buffer.slice(i + 2);
-      const event = /^event: (.+)$/m.exec(frame)?.[1];
-      const data = /^data: (.+)$/m.exec(frame)?.[1];
-      if (!event || !data) continue;
-      const parsed = JSON.parse(data);
-      if (event === 'error') throw new ApiError(500, parsed.code, parsed.message);
-      if (event === 'done') finished = true;
-      on(event, parsed as never);
+  const limit = patience();
+  try {
+    const res = await send(`/api/genie/conversations/${id}/messages`, {
+      method: 'POST',
+      signal: limit.signal,
+      headers: { ...HEADERS, accept: 'text/event-stream', 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    let finished = false;
+    for (;;) {
+      // A read that fails is a connection that dropped, which is handled the same as one that ended early.
+      const { done, value } = await reader.read().catch(() => ({ done: true, value: '' }));
+      if (done) break;
+      limit.again();
+      buffer += value;
+      for (let i = buffer.indexOf('\n\n'); i >= 0; i = buffer.indexOf('\n\n')) {
+        const frame = buffer.slice(0, i);
+        buffer = buffer.slice(i + 2);
+        const event = /^event: (.+)$/m.exec(frame)?.[1];
+        const data = /^data: (.+)$/m.exec(frame)?.[1];
+        if (!event || !data) continue;
+        const parsed = JSON.parse(data);
+        if (event === 'error') throw new ApiError(500, parsed.code, parsed.message);
+        if (event === 'done') finished = true;
+        on(event, parsed as never);
+      }
     }
+    if (!finished)
+      throw new ApiError(
+        0,
+        'INTERRUPTED',
+        'The connection dropped before Genie finished. Check your cart and orders before you try again.',
+      );
+  } finally {
+    limit.done();
   }
-  if (!finished)
-    throw new ApiError(
-      0,
-      'INTERRUPTED',
-      'The connection dropped before Genie finished. Check your cart before trying again.',
-    );
 }
 
 export const rs = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;

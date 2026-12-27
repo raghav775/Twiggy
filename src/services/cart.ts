@@ -209,6 +209,7 @@ export function presentCart(s: CartState) {
       diet: l.dish.diet,
       jain_friendly: l.dish.jain_ok === true,
       allergens: l.dish.allergens,
+      allergen_info_available: l.dish.allergens_known,
       spice_level: l.dish.spice_level,
       added_by: s.group ? nameOf(l.addedBy) : null,
       yours: l.addedBy === s.viewer,

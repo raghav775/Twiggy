@@ -2,6 +2,7 @@ import { loadConfig } from './config.js';
 import { createPool, migrate } from './db.js';
 import { buildApp } from './http/app.js';
 import { ingestOfficial } from './ingest/run.js';
+import { tidy } from './services/housekeeping.js';
 import { runSimulator } from './services/orders.js';
 
 const config = loadConfig();
@@ -14,6 +15,10 @@ if (config.SEED_ON_START && !(await pool.query('SELECT 1 FROM dishes LIMIT 1')).
 }
 const app = await buildApp(config, pool);
 
+// Every order and cart change is a database transaction, so a stray failure leaves nothing half done.
+// Stopping for it would take the whole shop down for as long as a restart takes.
+process.on('unhandledRejection', (err) => app.log.error({ err }, 'unhandled rejection'));
+
 // Progress lives in the database, so missing a tick (or a restart) only delays it until the next one.
 let running = false;
 const timer = setInterval(() => {
@@ -24,12 +29,18 @@ const timer = setInterval(() => {
     .finally(() => (running = false));
 }, 2000);
 
+const clean = () =>
+  void tidy(pool).catch((err) => app.log.error({ err }, 'removing expired rows failed'));
+clean();
+const cleaner = setInterval(clean, 6 * 60 * 60_000);
+
 let stopping = false;
 async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   app.log.info({ signal }, 'shutting down');
   clearInterval(timer);
+  clearInterval(cleaner);
   setTimeout(() => process.exit(1), 10_000).unref();
   await app.close();
   await pool.end();

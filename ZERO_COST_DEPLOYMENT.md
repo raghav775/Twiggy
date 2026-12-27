@@ -42,13 +42,14 @@ Nothing else has to be set. `GET /api/genie` (signed in) says which model answer
 
 ### Choosing for yourself
 
-| Setting                     | Effect                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------ |
-| `GENIE_LLM_PROVIDER=auto`   | Default. Every provider that has a key, best tested first, then the rules engine           |
-| `GENIE_LLM_PROVIDER=groq`   | That provider first, then the others that have a key, then the rules engine                |
-| `GENIE_LLM_PROVIDER=rules`  | Rules engine only, even if keys are set                                                    |
-| `GENIE_MODEL=gemini-helium` | That model first. A model that is not on a free tier is refused, with a warning in the log |
-| `GENIE_RATE_LIMIT_WAIT_MS`  | How long one message may wait for a per-minute limit before the rules engine answers       |
+| Setting                         | Effect                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `GENIE_LLM_PROVIDER=auto`       | Default. Every provider that has a key, best tested first, then the rules engine            |
+| `GENIE_LLM_PROVIDER=groq`       | That provider first, then the others that have a key, then the rules engine                 |
+| `GENIE_LLM_PROVIDER=rules`      | Rules engine only, even if keys are set                                                     |
+| `GENIE_MODEL=gemini-helium`     | That model first. A model that is not on a free tier is refused, with a warning in the log  |
+| `GENIE_RATE_LIMIT_WAIT_MS`      | How long one message may wait for a per-minute limit before the rules engine answers        |
+| `GENIE_MODEL_MESSAGES_PER_HOUR` | Messages an hour one user may send to a model, 60 by default. Then the rules engine answers |
 
 ### A second provider
 
@@ -91,7 +92,17 @@ Google may use free-tier content to improve its products, and people may read it
 EVAL_TOKEN_SECRET=the-secret npm run eval -- --url https://your-app.onrender.com --out deployed
 ```
 
-The build and start commands were run on a fresh copy of the project. **The blueprint itself has not been run on Render**, because that needs your account.
+The live site was set up this way. After it has slept, its first answer took 17 seconds in our test; Render says about a minute.
+
+### Update the live site
+
+1. Push to `main`. Render builds and deploys that commit by itself, unless auto-deploy is switched off for the service. Then choose **Manual Deploy > Deploy latest commit**.
+2. Wait until the service's Events page says the deploy is live. New database migrations run at the start. Nothing has to be set by hand.
+3. Check it, and compare with [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md):
+
+```bash
+npm run audit:live -- --url https://your-app.onrender.com
+```
 
 ### What the free plan really gives you
 

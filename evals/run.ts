@@ -1,8 +1,11 @@
 /**
- * End-to-end evaluation: `npm run eval [-- --only 1,5] [--url https://host] [--out name] [--llm]`.
+ * End-to-end evaluation: `npm run eval [-- --only 1,5] [--url https://host [--signup]] [--out name] [--llm]`.
  *
  * By default it runs in deterministic mode: the rules engine answers, and no key, provider or
  * download of a model is involved. With --llm the configured free providers answer instead.
+ *
+ * With --url it talks to a deployed server. That needs its EVAL_TOKEN_SECRET, or --signup to use
+ * ordinary accounts instead, and then rests between intents to stay within the sign-up limit.
  *
  * For each official intent it asks the running server for a fresh evaluation token, talks to Genie
  * over HTTP as a user would (Genie in turn calls the real MCP endpoint and database), then judges the
@@ -33,6 +36,7 @@ if (useModel && !remote) {
   if (!plan.length)
     throw new Error('--llm needs GROQ_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY. None is set.');
 }
+const signup = process.argv.includes('--signup');
 const server = remote
   ? { url: remote.replace(/\/$/, ''), stop: () => Promise.resolve() }
   : await startLocal(
@@ -47,8 +51,11 @@ const server = remote
 
 async function run(intent: Intent): Promise<IntentResult> {
   const profile: Profile = { ...intent.profile, budget: intent.profile.budget ?? DEFAULT_BUDGET };
-  const { turns, error } = await converse(server.url, profile, (sofar, stage) =>
-    nextMessage(oracle, intent, sofar, stage),
+  const { turns, error } = await converse(
+    server.url,
+    profile,
+    (sofar, stage) => nextMessage(oracle, intent, sofar, stage),
+    signup,
   );
   const checks = turns.length ? judge(oracle, intent, profile, turns) : [];
   return {
@@ -92,13 +99,17 @@ const intents = oracle.intents.filter((i) => !only || only.includes(i.id));
 const results: IntentResult[] = [];
 try {
   // One at a time, so latency figures are not distorted by the run itself.
-  for (const i of intents) results.push(await run(i));
+  for (const i of intents) {
+    results.push(await run(i));
+    if (remote) await new Promise((ok) => setTimeout(ok, 1500));
+  }
 } finally {
   await server.stop();
 }
 
 const summary = summarise(results, {
-  target: remote ? 'remote server' : 'local server, own database',
+  target: remote ? new URL(remote).host : 'local server, own database',
+  users: signup ? 'ordinary sign-up' : 'evaluation token',
   dataset_sha256: DATASET.sha256,
   at: startedAt.toISOString(),
 });

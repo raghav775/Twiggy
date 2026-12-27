@@ -11,15 +11,17 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 **Latest results**
 
-| Check                                      | Kind                                 | Result                                                                                             |
-| ------------------------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| Unit and integration tests                 | Deterministic, with mocked providers | 629 of 629 pass                                                                                    |
-| Browser journeys (desktop and phone sizes) | Deterministic                        | 18 of 18 pass                                                                                      |
-| Official requests, `npm run eval`          | Official evaluator, rules engine     | 40 of 40 pass                                                                                      |
-| Official requests, `npm run eval:llm`      | Official evaluator, live free models | 38 of 40, no safety violations. [Details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed) |
-| Model comparison                           | Real model benchmark                 | [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)                                                           |
-| Start from a fresh copy without any key    | By hand                              | 40 of 40 official requests pass                                                                    |
-| `npm audit`                                |                                      | 0 known vulnerabilities                                                                            |
+| Check                                      | Kind                                       | Result                                                                                                    |
+| ------------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| Unit and integration tests                 | Deterministic, with mocked providers       | 811 of 811 pass                                                                                           |
+| Browser journeys (desktop and phone sizes) | Deterministic                              | 30 of 30 pass                                                                                             |
+| Official requests, `npm run eval`          | Official evaluator, rules engine           | 40 of 40 pass                                                                                             |
+| Official requests, `npm run eval:llm`      | Official evaluator, live free models       | 38 of 40, no safety violations. [Details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed)        |
+| Live site, 40 official requests            | Official evaluator on Render, rules engine | 40 of 40 pass on commit `bf0c627`. [Details](LIVE_EVALUATION_RESULTS.md)                                  |
+| Live site, all other checks                | HTTP, MCP, chat and browser on Render      | 88 pass, 8 fail, 4 blocked, 1 not tested on `bf0c627`. All 8 are fixed here. [Audit](PRODUCTION_AUDIT.md) |
+| Model comparison                           | Real model benchmark                       | [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)                                                                  |
+| Start from a fresh copy without any key    | By hand                                    | 40 of 40 official requests pass                                                                           |
+| `npm audit`                                |                                            | 0 known vulnerabilities                                                                                   |
 
 ## Zero-cost model integration
 
@@ -36,13 +38,14 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 ## Open items
 
-| Item                          | Why it matters                                                                                            | What it needs                                                                           |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Public deployment             | The brief asks for a live app and MCP endpoint                                                            | A free hosting account. Steps are in [ZERO_COST_DEPLOYMENT.md](ZERO_COST_DEPLOYMENT.md) |
-| Rest of the model benchmark   | Free daily quotas ended before every model had run every task                                             | The same command on another day. It continues where it stopped                          |
-| Live check of the last fix    | A model that says "not available" is now asked once for an alternative. Tested with a scripted model only | `npm run eval:llm` once the free daily quota has reset                                  |
-| Desktop assistants and Cursor | The bridge command and MCP Inspector work, but the apps were not available                                | A person to paste the config from the README                                            |
-| Docker image                  | Never built, because there was no Docker daemon                                                           | `docker build .`                                                                        |
+| Item                              | Why it matters                                                                                            | What it needs                                                                                    |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Next deployment                   | The live site still runs `bf0c627`, without the fixes of the production audit                             | A push to `main`, then `npm run audit:live`                                                      |
+| Evaluation token on the live site | Refusals are tested. The success case needs the secret from Render                                        | `EVAL_TOKEN_SECRET` and the commands in [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md) |
+| Rest of the model benchmark       | Free daily quotas ended before every model had run every task                                             | The same command on another day. It continues where it stopped                                   |
+| Live check of the last fix        | A model that says "not available" is now asked once for an alternative. Tested with a scripted model only | `npm run eval:llm` once the free daily quota has reset                                           |
+| Desktop assistants and Cursor     | The bridge command and MCP Inspector work, but the apps were not available                                | A person to paste the config from the README                                                     |
+| Docker image                      | Never built, because there was no Docker daemon                                                           | `docker build .`                                                                                 |
 
 ## Known limitations
 
@@ -131,13 +134,13 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 ## 7. Engineering (10 points)
 
-| Requirement           | Evidence                                                                                 | Status             |
-| --------------------- | ---------------------------------------------------------------------------------------- | ------------------ |
-| Shared business logic | API, MCP and Genie all call `src/services`                                               | Verified           |
-| CI                    | Format, lint, types, build, audit, secrets, migrations, ingestion, tests, browser, evals | Verified on GitHub |
-| Clean setup           | Cloned from GitHub, built, started on an empty database, ordered                         | Verified           |
-| Documentation         | README, architecture, security, testing, API, tools, dataset, evaluation, failure log    | Done               |
-| Deployment            | `render.yaml`, `Dockerfile`, instructions                                                | **Not deployed**   |
+| Requirement           | Evidence                                                                                 | Status                                     |
+| --------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Shared business logic | API, MCP and Genie all call `src/services`                                               | Verified                                   |
+| CI                    | Format, lint, types, build, audit, secrets, migrations, ingestion, tests, browser, evals | Verified on GitHub                         |
+| Clean setup           | Cloned from GitHub, built, started on an empty database, ordered                         | Verified                                   |
+| Documentation         | README, architecture, security, testing, API, tools, dataset, evaluation, failure log    | Done                                       |
+| Deployment            | Live on Render from `render.yaml`                                                        | Verified. The `Dockerfile` was never built |
 
 ## 8. Bonus (up to 30 points)
 

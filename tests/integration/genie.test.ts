@@ -589,3 +589,67 @@ describe('Genie end to end (deterministic engine, real MCP tools, real database)
     ).toBe(404);
   });
 });
+
+describe('the requests of the production audit', () => {
+  it('answers questions about the cart, the bill and the order without touching any of them', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    const before = await u.say('Show me my cart.');
+    expect(before.reply).toMatch(/empty/i);
+    for (const text of ['When will my order arrive?', 'How much is my order?', 'Track my order.']) {
+      await u.say(text);
+      expect((await u.cart()).items).toEqual([]);
+    }
+    await u.say('Add two paneer tikka masala to my cart.');
+    expect(names(await u.cart())).toEqual(['2xd-paneer']);
+    const { total } = await u.cart();
+    for (const text of ['Show me my cart.', 'How much is my order?', "What's my total?"])
+      expect((await u.say(text)).reply).toContain(`₹${total}`);
+    expect((await u.say('When will my order arrive?')).reply).toMatch(/Nothing has been ordered/);
+    expect((await u.say('Preview my order.')).meta.preview.preview.total).toBe(total);
+    // Another conversation has shown no bill, so there is nothing to agree to yet.
+    const elsewhere = await s.chat(u.token);
+    expect((await elsewhere.say('Place my order.')).meta.preview.preview.total).toBe(total);
+    expect(await u.orders()).toEqual([]);
+
+    const r = await u.say('Find me a cheaper alternative.');
+    expect(r.reply).toMatch(/Paneer Tikka Masala with \*\*/);
+    expect((await u.cart()).total).toBeLessThan(total);
+    expect(await u.orders()).toEqual([]);
+
+    await u.say('yes');
+    const [o] = await u.orders();
+    for (const text of ['Track my order.', 'Has my food left yet?', 'show my order'])
+      expect((await u.say(text)).reply).toContain(o.order_id);
+    expect((await u.cart()).items).toEqual([]);
+    await u.say('Cancel my order.');
+    expect((await u.orders())[0].status).toBe('CANCELLED');
+  });
+  it('says when nothing is cheaper, and does not go back to a dish that no menu has', async () => {
+    const u = await start({ diet: 'jain', budget: 1000 });
+    expect((await u.say('Add two burgers to my cart.')).reply).toContain('matches "burgers"');
+    expect((await u.cart()).items).toEqual([]);
+    await u.say('add fresh lime soda');
+    expect(names(await u.cart())).toEqual(['2xd-lime']);
+    const r = await u.say('Find me a cheaper alternative.');
+    expect(r.reply).toMatch(/^Fresh Lime Soda is already the cheapest dish I have that fits you\./);
+    expect(r.meta.preview).toBeTruthy();
+    expect(names(await u.cart())).toEqual(['2xd-lime']);
+  });
+  it('never presents missing allergen information as "no allergens"', async () => {
+    const u = await start({ diet: 'veg', budget: 1000 });
+    await u.say('add mystery stew');
+    expect(names(await u.cart())).toEqual(['1xd-unknown-allergens']);
+    const r = await u.say('does it have any allergens?');
+    expect(r.reply).toMatch(/has not said which allergens/);
+    expect(r.reply).not.toMatch(/No allergens are listed/);
+  });
+  it('takes "safe" and "no matching options" as words, not as foods', async () => {
+    const u = await start({ diet: 'jain', budget: 1000 });
+    const r = await u.say('I am allergic to peanuts. Find something safe.');
+    expect(r.reply).not.toMatch(/"safe"/);
+    expect((await u.cart()).limits.allergens).toEqual(['peanut']);
+    const none = await u.say('Find a restaurant with no matching dietary options.');
+    expect(none.reply).not.toMatch(/matching|"dietary"/);
+    expect((await u.cart()).items).toEqual([]);
+  });
+});

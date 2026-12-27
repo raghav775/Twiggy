@@ -76,6 +76,54 @@ describe('checking a reply', () => {
   });
 });
 
+describe('what a reply says about a dish', () => {
+  const record: Option[] = [
+    { ...dish('5', 'Chicken Curry', 'Spice Route', 260), diet: 'nonveg', allergens: ['dairy'] },
+    {
+      ...dish('6', 'Veg Momos', 'Spice Route', 100),
+      diet: 'egg',
+      allergens: [],
+      allergens_known: false,
+    },
+    { ...dish('7', 'Dal Fry', 'Spice Route', 140), allergens: ['peanut'], jain: false },
+    { ...dish('8', 'Jain Thali', 'Spice Route', 150), allergens: [], jain: true },
+  ];
+  const removed = (reply: string) => ground(reply, record, amounts(), line).removed;
+  it.each([
+    'The Chicken Curry is vegetarian.',
+    'Chicken Curry is a fully vegetarian dish, so go ahead!',
+    'I found a vegetarian Chicken Curry.',
+    'Chicken Curry (veg) is lovely.',
+    'Veg Momos are pure veg.',
+    'Dal Fry is Jain.',
+    'Dal Fry is peanut-free.',
+    'Dal Fry has no groundnuts.',
+    'The Chicken Curry is made without milk.',
+    'Veg Momos are gluten-free.',
+  ])('takes out what the record contradicts or cannot support: %s', (t) =>
+    expect(removed(t)).toEqual([t]),
+  );
+  it('knows which dish "it" is', () => {
+    expect(removed('Chicken Curry is popular. It is vegetarian.')).toEqual(['It is vegetarian.']);
+    expect(removed('Jain Thali is popular. It is vegetarian.')).toEqual([]);
+  });
+  it.each([
+    'Dal Fry is vegetarian and takes 30 minutes.',
+    'Jain Thali is Jain and has no peanuts.',
+    'Chicken Curry is not vegetarian.',
+    "Chicken Curry isn't vegetarian, so I left it out.",
+    'Chicken Curry is non-vegetarian.',
+    'You are vegetarian, so not the Chicken Curry.',
+    'I skipped Chicken Curry because you are vegetarian.',
+    'Chicken Curry does not fit your vegetarian diet.',
+    'Instead of Chicken Curry, try the vegetarian Dal Fry.',
+    'Dal Fry is not peanut-free.',
+    'Dal Fry is out because you want no peanuts.',
+    'Try the Veg Momos.',
+    'Veg Momos come with free delivery.',
+  ])('leaves the rest alone: %s', (t) => expect(removed(t)).toEqual([]));
+});
+
 describe('text on its way to a model', () => {
   it('drops contact details but keeps the request', () => {
     expect(redact('Dosa to 5 MG Road, call +91 98450-12345 or me@x.in', ['5 mg road'])).toBe(

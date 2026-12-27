@@ -70,6 +70,29 @@ it('keeps the quantity while the user chooses between suggestions', async () => 
   expect((await u.cart()).items.map((i: Loose) => i.quantity)).toEqual([3]);
 });
 
+it('gives every user a share of the free model allowance, then answers with its own engine', async () => {
+  const u = await start(
+    [{ say: 'First.' }, { say: 'Second.' }, { say: 'Third.' }],
+    {},
+    { GENIE_MODEL_MESSAGES_PER_HOUR: '2' },
+  );
+  const engines = [];
+  for (let i = 0; i < 3; i++) engines.push((await u.say('what do you suggest?')).engine);
+  expect(engines).toEqual(['scripted:test', 'scripted:test', 'rules (message limit)']);
+  // The share belongs to the user, so a new conversation does not renew it, and nobody else loses theirs.
+  expect((await (await s!.chat(u.token)).say('what do you suggest?')).engine).toBe(
+    'rules (message limit)',
+  );
+  expect((await (await s!.chat(await s!.evalToken())).say('what do you suggest?')).engine).toBe(
+    'scripted:test',
+  );
+  // An hour later the user has a new one.
+  await s!.pool.query(
+    "UPDATE conversation_messages SET created_at = now() - interval '61 minutes'",
+  );
+  expect((await u.say('what do you suggest?')).engine).toBe('scripted:test');
+});
+
 it('goes on with the request once the user has given the address it asked for', async () => {
   const u = await start([
     { say: 'Sure! What is the street address of your office?' },
@@ -235,6 +258,41 @@ describe('a misbehaving model cannot get past the code', () => {
     u.llm.moves = [{ call: [['cancel_order', { order_id: o.order_id }]] }, { say: 'ok' }];
     expect(errors(await u.say('what else is good here?'))).toEqual(['NEEDS_USER_REQUEST']);
     expect((await u.orders())[0].status).toBe('PLACED');
+  });
+  it('cancels one order when one was meant, and the one that was named', async () => {
+    const u = await start([]);
+    const buy = async () => {
+      u.llm.moves = [{ call: [add, ['preview_order', {}]] }];
+      await u.say('chole please');
+      await u.say('yes');
+    };
+    await buy();
+    await buy();
+    await buy();
+    const ids = (await u.orders()).map((o: Loose) => o.order_id as string);
+    const cancelAll = (): Move[] => [
+      { call: ids.map((order_id): [string, Json] => ['cancel_order', { order_id }]) },
+      { say: 'Done.' },
+    ];
+    const left = async () =>
+      (await u.orders())
+        .filter((o: Loose) => o.status !== 'CANCELLED')
+        .map((o: Loose) => o.order_id);
+    u.llm.moves = cancelAll();
+    expect(errors(await u.say(`cancel order ${ids[1]!.toLowerCase()}`))).toEqual([
+      'NEEDS_USER_REQUEST',
+      'NEEDS_USER_REQUEST',
+    ]);
+    expect(await left()).toEqual([ids[0], ids[2]]);
+    u.llm.moves = cancelAll();
+    await u.say('cancel my order');
+    expect(await left()).toHaveLength(1);
+    // Several go only when the user says so.
+    await buy();
+    ids.push(...(await left()));
+    u.llm.moves = cancelAll();
+    await u.say('cancel all my orders');
+    expect(await left()).toEqual([]);
   });
   it('is stopped when it loops', async () => {
     const loop: Move[] = Array.from({ length: 50 }, () => ({ call: [['view_cart', {}]] }));

@@ -29,7 +29,12 @@
     "test:e2e": "npm run build:web && playwright test --trace off",
     "eval": "tsx evals/run.ts",
     "eval:llm": "tsx evals/run.ts --llm",
-    "benchmark": "tsx evals/benchmark.ts"
+    "benchmark": "tsx evals/benchmark.ts",
+    "audit:live": "tsx evals/live/audit.ts",
+    "audit:prompts": "tsx evals/live/prompts.ts",
+    "audit:expiry": "tsx evals/live/expiry.ts",
+    "audit:report": "tsx evals/live/report.ts",
+    "audit:browser": "tsx evals/live/browser.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.6",

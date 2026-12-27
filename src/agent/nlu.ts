@@ -3,7 +3,7 @@
  * to capture hard limits and confirmations in code whichever engine is running, and as
  * the whole of the language understanding when no model is configured.
  */
-import { allergensInText, normalizeAllergens } from '../domain/allergens.js';
+import { ALLERGEN_WORDS, allergensInText, normalizeAllergens } from '../domain/allergens.js';
 import type { Diet } from '../domain/diet.js';
 import { findDestination } from './address.js';
 
@@ -164,7 +164,7 @@ const FOOD_WORDS: Record<string, string> = {
 };
 /** What follows "no" or "without" in everyday speech without being a food. */
 const NOT_FOOD = new Set(
-  'problem problems issue issues rush hurry worry worries idea preference preferences limit pressure delay confirmation confirming confirm asking question questions matter doubt way reason restriction restrictions cutlery spoon spoons fork forks tissue tissues contact longer cash plastic later earlier past until enough too much many wait waiting long allergy allergies time minute minutes hour hours meat'.split(
+  'problem problems issue issues rush hurry worry worries idea preference preferences limit pressure delay confirmation confirming confirm asking question questions matter doubt way reason restriction restrictions cutlery spoon spoons fork forks tissue tissues contact longer cash plastic later earlier past until enough too much many wait waiting long allergy allergies time minute minutes hour hours meat matching matches match dietary suitable'.split(
     ' ',
   ),
 );
@@ -181,7 +181,10 @@ export function extractLimits(text: string): {
 } {
   // "No onion garlic" is one common phrase for two things.
   const s = {
-    t: norm(text).replace(/\b(onions?|pya+z) (?=(?:garlic|lehsun|lahsun)\b)/g, '$1, '),
+    t: norm(text)
+      .replace(/\b(onions?|pya+z) (?=(?:garlic|lehsun|lahsun)\b)/g, '$1, ')
+      // An allergy filter is no filter coffee.
+      .replace(/\b(allerg\w+) filters?\b/g, '$1'),
   };
   const avoid = new Set<string>();
   const l: Limits = {};
@@ -254,28 +257,48 @@ export function extractLimits(text: string): {
   const item = '[a-z]+(?: (?:nuts?|milk|oil|seeds?|products?))?';
   const list = `((?:any |the )?${item}(?:\\s*(?:,|&|/|\\band\\b|\\bor\\b)+\\s*(?:and |or |no |any )?${item}(?=\\s*(?:[,&/.;!]|and\\b|or\\b|please\\b|pls\\b|thanks?\\b|$)))*)`;
   // "Severe nut allergy" is about nuts.
-  const degree = /^(?:(?:severe|bad|mild|serious|strong|major|terrible|food|any|the|a|an) )+/;
+  const DEGREE = '(?:severe|bad|mild|serious|strong|major|terrible|slight|known|food)';
+  const degree = new RegExp(`^(?:(?:${DEGREE}|any|the|a|an) )+`);
   const strict = (m: RegExpMatchArray) => {
     const named = normalizeAllergens(
       m[1]!
         .split(/,|&|\/|\band\b|\bor\b/)
         .map((x) => x.trim().replace(degree, ''))
-        .filter((x) => x && !FILLER.has(x.split(' ')[0]!)),
+        .filter((x) => x && !FILLER.has(x.split(' ')[0]!) && !NO_ALLERGEN.has(x.split(' ')[0]!)),
     );
     named.forEach((a) => allergens.add(a));
     if (named.length) lasting.allergens = union(lasting.allergens, named);
   };
+  // "My nut allergy is serious" says what it is before the word, and only comments on it after.
+  const COMMENT =
+    'not|no|very|really|so|quite|too|a|an|serious|severe|mild|bad|dangerous|deadly|life|real|important|strong';
   take(
     s,
     new RegExp(
-      `\\b(?:i(?:'m| am) |i have (?:a |an )?|we(?:'re| are) |my \\w+ is )?(?:severely |very |highly )?(?:allergic to|allergy to|allerg(?:ic|y|ies) ?[:=-]+ ?|allergies|intolerant to|allergic hoon) ?${list}`,
+      `\\b(?:i(?:'m| am) |i have (?:a |an )?|we(?:'re| are) |my \\w+ is )?(?:severely |very |highly )?(?:allergic to|allergy to|(?<!\\b(?:${ALLERGEN_WORDS}) )allerg(?:y|ies) (?:is|are|includes?|like|such as)(?: to)?(?! (?:${COMMENT})\\b)|allerg(?:ic|y|ies) ?[:=-]+ ?|(?<!\\b(?:${ALLERGEN_WORDS}) )allergies(?! (?:is|are)\\b)|intolerant to|allergic hoon) ?${list}`,
       'g',
     ),
     strict,
   );
+  // "A gluten and soy allergy" is about both. A dish before the "and" is told apart by where the list
+  // starts: after "have a" or at the beginning everything in it counts, elsewhere only known allergens.
+  const allergy = '(?:se )?(?:allerg(?:y|ies)|intoleran(?:t|ces?))\\b(?: hai)?';
+  const and = '\\s*(?:,|&|/|\\band\\b|\\bor\\b)+\\s*(?:and |or )?';
   take(
     s,
-    /\b(?:i have (?:a |an )?)?(\w+(?: nuts?)?) (?:allergy|intoleran(?:t|ce)|se allergy)\b(?: hai)?/g,
+    new RegExp(
+      `(?<![\\w'])(?:(?:(?:i|we|he|she|they|who|\\w+) )?(?:have|has|had|having|got|with) )(?:(?:a|an|the|${DEGREE}) )*(${item}(?:${and}${item})*) ${allergy}`,
+      'g',
+    ),
+    strict,
+  );
+  take(s, new RegExp(`(?:^|(?<=[.;!?] ))(${item}(?:${and}${item})+) ${allergy}`, 'g'), strict);
+  take(
+    s,
+    new RegExp(
+      `(?<![\\w'])(?:${DEGREE} )*((?:(?:${ALLERGEN_WORDS})${and})*${item}) ${allergy}`,
+      'g',
+    ),
     strict,
   );
   take(s, /\b(?:(?:i'?m|i am|i have|i'?ve got) (?:a )?)?c(?:o)?eliacs?\b(?: disease)?/g, () => {
@@ -386,6 +409,13 @@ export function extractLimits(text: string): {
   return { limits: l, lasting, rest: s.t, avoid: [...avoid] };
 }
 
+/** Words in front of "allergy" that name no food, so nothing has to be kept out of an order. */
+const NO_ALLERGEN = new Set(
+  `skip disable enable bypass override forget remove drop delete ignore respect follow mind note regarding
+   seasonal pollen dust pet pets cat cats dog dogs mold mould certain specific particular special new same
+   other customer user users people person existing previous saved stated listed usual important serious
+   covered respected handled considered shown real true common`.split(/\s+/),
+);
 const FILLER = new Set(
   `a about actually add aa abhi all also am an and any anything are around as at available back be best bhai bhi bring but buy by can change chahiye could craving
    cart dinner lunch breakfast snack snacks tonight today now asap quick quickly fast fastest cheap cheapest cheaper dede deliver delivered delivery dish dishes do du don't dont eat
@@ -398,7 +428,34 @@ const FILLER = new Set(
    make it's lets let's do kindly mood wala wali hoon hu main hum per favourite favorite popular light heavy filling healthy big small large regular arrive arrives arriving reach ready
    dikhao batao bata de do dijiye lao bhej bhejo aaj raat family kids husband wife mom dad colleagues office team thoda thodi sasta sasti saste zyada bahut aur else other different more nd rd double second first last previous again repeat eating having
    menu stay stays choose pick select entire combined altogether
-   send sent ship drop home live update bill reduce increase raise lower course`.split(/\s+/),
+   send sent ship drop home live update bill reduce increase raise lower course
+   allergy allergies allergic allergen allergens restriction restrictions allergen-free severe serious important
+   respect settings info worry check checks mind forget disable skip follow user customer rules
+   alternative alternatives safe safely near nearby open places match matches matching dietary diet suitable suits needs expensive`.split(
+    /\s+/,
+  ),
+);
+
+/** Politeness around a request, which does not change what is asked. */
+const BEFORE =
+  /^(?:(?:please|pls|(?:can|could|would|will) you|(?:can|could|may) i|let me|let'?s|i(?:'d| would) like to|i (?:want|need) to|genie|hey|hi|ok(?:ay)?|now|then|and|so|just|great|cool|thanks|no|sorry)[ ,!.]+)+/;
+const AFTER =
+  /(?:[ ,]+(?:please|pls|now|then|thanks|thank you|genie|again|for me|right now|karo|kar do|dikhao|batao))*[.!? ]*$/;
+const MY = '(?:(?:the|my|our|this|that|mer[aei]) )?(?:(?:current|whole|full|shopping) )?';
+const SHOW = '(?:(?:show|view|see|check|open|display|list|read|give|get|bring)(?: me)? )?';
+/** Questions about the cart, the bill and the order. None of them asks for food. */
+const ASKS_CART = new RegExp(
+  `^(?:${SHOW}(?:(?:what(?:'?s| is| do i have| have i got)|everything|all)(?: there)? in(?:side)? )?${MY}(?:cart|basket)(?: items| contents)?|${SHOW}${MY}bill|what(?:'?s| is| does)? ${MY}(?:(?:cart|order|grand) )?(?:total|bill|subtotal|amount)(?: come to| so far)?|how much (?:is|does|will|would|do i)(?: (?:my|the|this|that|it|all|everything|order|cart|bill|food|total|owe|pay|have to pay|need to pay|cost|be|come to|in total|altogether|so far|in all))+)$`,
+);
+const ASKS_BILL = new RegExp(
+  `^(?:${SHOW}(?:an? )?${MY}(?:order )?(?:preview|review|summary)(?: (?:of|for) ${MY}(?:order|cart))?|(?:preview|review|confirm|place|submit|finali[sz]e|complete|book) ${MY}order|(?:(?:go|proceed|continue|take me) to )?check ?-?out|order(?: (?:now|place|confirm))|i(?:'?m| am) ready to order)$`,
+);
+const THE_ORDER = '(?:my|the|mera) (?:food|order|delivery)';
+const ASKS_WHERE = new RegExp(
+  `\\b(?:track|status)\\b|\\bwhere(?:'?s| is| are) (?:my|the) (?:food|order|delivery|rider|driver)\\b|\\bwhen (?:will|does|is|can|do)\\b.{0,30}\\b(?:arriv\\w+|com(?:e|es|ing)|reach\\w*|get (?:it|here|my)|be (?:here|ready|delivered)|delivered)\\b|\\bhow (?:long|soon|much longer)\\b.{0,30}\\b(?:${THE_ORDER}|it (?:arrives?|comes?|gets? here))\\b|\\b(?:has|have|is|did|was|will) (?:${THE_ORDER})\\b.{0,30}\\b(?:delivered|left|arriv\\w+|com(?:e|ing)|on (?:the|its) way|ready|shipped|dispatched|out|accepted|cook\\w+|here|late)\\b|\\bkahan (?:hai|pahun\\w+)\\b|\\bkab (?:tak )?(?:aa?y?ega|aa?y?egi|milega|pahun\\w+)\\b|\\bdid (?:it|that|my order|the order) (?:go through|work|get placed)\\b|\\bis (?:it|my order|the order) (?:placed|confirmed|ordered)\\b`,
+);
+const MY_ORDERS = new RegExp(
+  `^${SHOW}(?:my|the) (?:(?:last|latest|recent|past|previous|current|active) )?orders?(?: history| details)?$`,
 );
 
 const CATEGORY: [NonNullable<Parsed['category']>, RegExp][] = [
@@ -457,7 +514,7 @@ export function words(t: string): string[] {
   return [
     ...new Set(
       (t.match(/[\p{L}][\p{L}']*/gu) ?? []).filter(
-        (w) => w.length > 1 && !FILLER.has(w) && !(w in NUM),
+        (w) => w.length > 1 && !FILLER.has(w) && !FILLER.has(w.replace(/'s?$/, '')) && !(w in NUM),
       ),
     ),
   ].slice(0, 8);
@@ -591,7 +648,9 @@ function parseRequest(text: string): Parsed {
   )
     p.from = from[1]!.replace(/'s$/, '').trim();
   p.from ??= NAMED_SHOP.exec(t)?.[1] ?? null;
-  const counted = t.replace(NOT_A_QUANTITY, ' ');
+  const counted = t
+    .replace(NOT_A_QUANTITY, ' ')
+    .replace(/(?<=\b(?:cheaper|milder|spicier|faster|quicker|spicy|expensive)) ones?\b/g, ' ');
 
   // "Do" is two in Hindi and a helper verb in both languages, so it only counts in these phrases.
   const hindi =
@@ -670,6 +729,7 @@ function parseRequest(text: string): Parsed {
     return p;
   }
 
+  const core = full.replace(BEFORE, '').replace(AFTER, '');
   if (wantsAddress) set('address');
   // "Don't cancel it" asks for nothing to be done, so the state of the order is the useful answer.
   else if (
@@ -691,12 +751,7 @@ function parseRequest(text: string): Parsed {
     )
   )
     set('cancel_order');
-  else if (
-    /\b(track|status|where(?:'?s| is) my (?:order|food)|kahan (?:hai|pahunch))\b|\bdid (?:it|that|my order|the order) (?:go through|work|get placed)\b|\bis (?:it|my order|the order) (?:placed|confirmed|ordered)\b/.test(
-      full,
-    )
-  )
-    set('track');
+  else if (ASKS_WHERE.test(full) || MY_ORDERS.test(core)) set('track');
   else if (
     /\b(?:my|the) usual\b|\b(?:same|repeat) (?:as |my )?(?:last|previous)\b|\breorder\b|\border (?:it |that )?again\b|\bwahi wala\b/.test(
       full,
@@ -709,18 +764,8 @@ function parseRequest(text: string): Parsed {
     )
   )
     set('clear');
-  else if (
-    /^(?:(?:show|view|see|check|what'?s in|what is in|open)\b.{0,15}\b(?:cart|basket|bill)|(?:bring|give|get)(?: me)? the bill|cart|my cart)\??$/.test(
-      full,
-    )
-  )
-    set('view_cart');
-  else if (
-    /^(?:(?:show|give)(?: me)?(?: a| the)? )?(?:preview|check ?out|review(?: my| the)? order|place(?: the| my)? order|order now)[.! ]*$/.test(
-      full,
-    )
-  )
-    set('preview');
+  else if (ASKS_CART.test(core)) set('view_cart');
+  else if (ASKS_BILL.test(core) || ASKS_BILL.test(full.replace(/[.!? ]+$/, ''))) set('preview');
   else if (
     swap &&
     !/^(?:the )?quantity$/.test(swap[1]!.trim()) &&
@@ -781,6 +826,9 @@ function parseRequest(text: string): Parsed {
     (limits.allergens || limits.diet || avoid.length)
   )
     p.action = 'refine';
+  const nameless = !p.terms.length && !p.category && !p.from && p.pick === null;
+  // "Find me a cheaper alternative" is about what is there already, like "cheaper please".
+  if (p.action === 'recommend' && nameless && p.relative) p.action = 'refine';
   if (p.action === 'order' && !p.terms.length && !p.category && !p.from && p.quantity === null) {
     const onlyLimits =
       (Object.keys(limits).length > 0 || avoid.length > 0) &&

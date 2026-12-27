@@ -12,7 +12,7 @@ Diet, allergies, budget and confirmation are enforced on the server, so neither 
 
 It costs nothing to run. Genie works without any API key, and with a free key from Groq, Google or OpenRouter it uses a language model. No paid service is needed or used.
 
-**Status.** All mandatory features are built and tested. Free language models have been measured on live requests ([MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)). It is not deployed yet. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) says exactly what is verified and how.
+**Status.** All mandatory features are built and tested. Free language models have been measured on live requests ([MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)). It runs at [twiggy-genie-5g2a.onrender.com](https://twiggy-genie-5g2a.onrender.com/) on a free plan, so the first visit after a quiet spell takes up to a minute. [PRODUCTION_AUDIT.md](PRODUCTION_AUDIT.md) says what was tested there. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) says exactly what is verified and how.
 
 ## Quick start
 
@@ -165,7 +165,7 @@ If a provider is out of quota or down, Genie tries the next one that has a key a
 
 One Node process and one PostgreSQL database are enough, and both fit on free plans. [ZERO_COST_DEPLOYMENT.md](ZERO_COST_DEPLOYMENT.md) is the step-by-step guide, including what free plans don't give you.
 
-**Render.** [render.yaml](render.yaml) describes both. Choose New > Blueprint, select this repository, and apply. The first start creates the tables and loads the dataset. Its build and start commands were tested on a fresh copy, but the blueprint has not been run on Render. **Render deletes a free database after 30 days.**
+**Render.** [render.yaml](render.yaml) describes both. Choose New > Blueprint, select this repository, and apply. The first start creates the tables and loads the dataset. It is how the live site was set up. **Render deletes a free database after 30 days.**
 
 **Any other host.** Build with `npm ci --include=dev && npm run build`, start with `node dist/main.js`, and set at least:
 
@@ -175,6 +175,7 @@ One Node process and one PostgreSQL database are enough, and both fit on free pl
 | `DATABASE_URL`                            | Your database. Add `DATABASE_SSL=true` if it needs TLS                              |
 | `SEED_ON_START`                           | `true` loads the dataset into an empty database                                     |
 | `TRUST_PROXY_HOPS`                        | `1` behind a typical host's proxy, so rate limits see real addresses                |
+| `CLIENT_IP_HEADER`                        | Only if the host names the visitor in a header of its own. Render needs no setting  |
 | `GEMINI_API_KEY` or another provider key  | Optional. Without one the rules engine answers                                      |
 | `EVAL_TOKEN_ENABLED`, `EVAL_TOKEN_SECRET` | Only if evaluators need the token endpoint. They send the secret as `x-eval-secret` |
 
@@ -186,7 +187,10 @@ There is also a [Dockerfile](Dockerfile), which has not been built yet because n
 
 ```bash
 EVAL_TOKEN_SECRET=your-secret npm run eval -- --url https://your-app.example --out deployed
+npm run audit:live -- --url https://your-app.example
 ```
+
+[TESTING.md](TESTING.md#checking-a-deployed-server) lists all checks for a deployed server.
 
 ## Limitations
 
@@ -202,6 +206,6 @@ Next steps would be a shared rate-limit store, address lookup and payments.
 
 ## More
 
-[Model benchmark](MODEL_BENCHMARK.md) · [Running it for free](ZERO_COST_DEPLOYMENT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) · [TESTING.md](TESTING.md) · [API](docs/API.md) · [MCP tools](docs/MCP_TOOLS.md) · [Requirement status](IMPLEMENTATION_STATUS.md) · [Failure log](TEST_FAILURES.md)
+[Model benchmark](MODEL_BENCHMARK.md) · [Running it for free](ZERO_COST_DEPLOYMENT.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [SECURITY.md](SECURITY.md) · [TESTING.md](TESTING.md) · [API](docs/API.md) · [MCP tools](docs/MCP_TOOLS.md) · [Requirement status](IMPLEMENTATION_STATUS.md) · [Failure log](TEST_FAILURES.md) · [Production audit](PRODUCTION_AUDIT.md) · [Live results](LIVE_EVALUATION_RESULTS.md)
 
 Built with TypeScript, Fastify, PostgreSQL, the official MCP SDK, React, Vite and Tailwind.

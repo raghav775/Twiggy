@@ -1,6 +1,6 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, type Cart, type Profile } from './api';
+import { api, ApiError, type Cart, onSignedOut, type Profile, whenAwake } from './api';
 import { Auth } from './Auth';
 import { Browse } from './Browse';
 import { CartPanel } from './CartPanel';
@@ -20,31 +20,62 @@ function App() {
   /** A message another screen wants Genie to handle, such as "review my order". */
   const [ask, setAsk] = useState<string | null>(null);
 
+  const loggedIn = useRef(false);
+  /** The session ended by itself, as opposed to someone who has yet to log in. */
+  const [ended, setEnded] = useState(false);
+  const [slow, setSlow] = useState(false);
+
   const load = useCallback(async () => {
     try {
-      const p = await api<Profile>('GET', '/api/profile');
+      const p = await whenAwake<Profile>('/api/profile');
       setCart(await api<Cart>('GET', '/api/cart'));
       setProfile(p);
+      loggedIn.current = true;
     } catch (e) {
       setProfile(e instanceof ApiError && e.status === 401 ? null : 'offline');
     }
   }, []);
   useEffect(() => void load(), [load]);
+  useEffect(
+    () =>
+      onSignedOut(() => {
+        // Several requests can find out at once. Only the first still sees a logged-in user.
+        if (loggedIn.current) setEnded(true);
+        loggedIn.current = false;
+        setProfile(null);
+      }),
+    [],
+  );
+  const waiting = profile === 'loading';
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setSlow(true), 3000);
+    return () => (clearTimeout(t), setSlow(false));
+  }, [waiting]);
 
-  if (profile === 'loading')
-    return <p className="text-dim grid h-full place-items-center">Loading Twiggy…</p>;
+  if (waiting)
+    return (
+      <div className="text-dim grid h-full place-items-center p-6 text-center" role="status">
+        <p className="max-w-sm">
+          Loading Twiggy…
+          {slow &&
+            ' The server may have been asleep. It runs on a free plan, where waking up takes about a minute.'}
+        </p>
+      </div>
+    );
   if (profile === 'offline')
     return (
       <div className="grid h-full place-items-center p-6 text-center">
         <div>
           <p className="mb-4">Twiggy could not be reached.</p>
-          <button className="btn-main" onClick={() => void load()}>
+          <button className="btn-main" onClick={() => (setProfile('loading'), void load())}>
             Try again
           </button>
         </div>
       </div>
     );
-  if (!profile) return <Auth onDone={() => (setTab('Genie'), void load())} />;
+  if (!profile)
+    return <Auth ended={ended} onDone={() => (setEnded(false), setTab('Genie'), void load())} />;
 
   const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
   const review = () => {
@@ -96,7 +127,7 @@ function App() {
             <ProfilePage
               profile={profile}
               onChange={() => void load()}
-              onLogout={() => setProfile(null)}
+              onLogout={() => ((loggedIn.current = false), setProfile(null))}
             />
           )}
         </main>

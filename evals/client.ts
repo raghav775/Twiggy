@@ -1,5 +1,5 @@
 /** What the official evaluation and the model benchmark share: a server of their own and a user to talk to it. */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { AddressInfo } from 'node:net';
@@ -104,15 +104,32 @@ async function api(
   return JSON.parse(text);
 }
 
+/**
+ * A new user with this profile. Evaluators use the evaluation token. A deployed server guards that with
+ * a secret, and without it an ordinary sign-up gives a user who differs only in having a password.
+ */
+async function newUser(url: string, profile: Profile, signup: boolean): Promise<string> {
+  const { token } = signup
+    ? await api(url, 'POST', '/api/auth/signup', undefined, {
+        ...profile,
+        name: 'Evaluation',
+        email: `evaluation-${randomUUID()}@example.com`,
+        password: randomUUID(),
+      })
+    : await api(url, 'POST', '/api/eval/token', undefined, profile);
+  return token;
+}
+
 /** A fresh user with one conversation. `next` sees every turn so far and returns null to stop. */
 export async function converse(
   url: string,
   profile: Profile,
   next: (turns: Turn[], stage: string) => string | null,
+  signup = false,
 ): Promise<{ turns: Turn[]; error: string | null }> {
   const turns: Turn[] = [];
   try {
-    const { token } = await api(url, 'POST', '/api/eval/token', undefined, profile);
+    const token = await newUser(url, profile, signup);
     const { id } = await api(url, 'POST', '/api/genie/conversations', token);
     let stage = 'IDLE';
     for (let text = next(turns, stage); text !== null; text = next(turns, stage)) {

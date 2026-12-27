@@ -5,6 +5,7 @@ data/*.zip
 .env
 .env.local
 evals/results/tmp/
+evals/results/live/screens/
 test-results/
 playwright-report/
 coverage/

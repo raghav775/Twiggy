@@ -308,3 +308,189 @@ it('does not take a pick for the address it asked for', () => {
   });
   expect(parse('get me 3 chole, 12 MG Road')).toMatchObject({ address: '12 MG Road', quantity: 3 });
 });
+
+/** Said by people who tried the app. Several of these used to be read as a wish for food. */
+describe('questions about the cart, the bill and the order are not orders', () => {
+  it.each([
+    'Show me my cart.',
+    'show my cart please',
+    'Show me what is in my cart.',
+    "What's in my cart?",
+    'what do I have in my cart',
+    'View cart.',
+    'cart?',
+    'Can you show me my cart?',
+    'please show me the cart',
+    'What is my total?',
+    'How much is my order?',
+    'how much is it in total?',
+    'show my basket',
+    'mera cart dikhao',
+    'cart dikhao',
+    'list my cart items',
+    'Show cart!',
+    'show me the bill',
+  ])('view_cart: %s', (text) => expect(parse(text).action).toBe('view_cart'));
+  it.each([
+    'Preview my order.',
+    'Preview the order please',
+    'preview order',
+    'Show me a preview of my order.',
+    'Show me an order preview.',
+    'Order summary',
+    'Show me the order summary.',
+    'Place my order.',
+    'Please place my order.',
+    'place my order now',
+    'Place the order',
+    'Checkout',
+    'check out please',
+    "I'm ready to order",
+    'Can you place my order?',
+    'Confirm my order',
+    'Review my order',
+    'Go to checkout',
+    'Proceed to checkout',
+    'order place karo',
+    'I want to check out',
+  ])('preview: %s', (text) => expect(parse(text).action).toBe('preview'));
+  it.each([
+    'Track my order.',
+    'Where is my food?',
+    'order status',
+    'What is the status of my order?',
+    'When will my order arrive?',
+    'how long until my food gets here?',
+    'has my order been delivered?',
+    'Has my food left yet?',
+    'where is my delivery',
+    'Track order.',
+    'mera order kahan hai',
+  ])('track: %s', (text) => expect(parse(text).action).toBe('track'));
+  it.each([
+    'Cancel my order.',
+    'cancel the order please',
+    'Please cancel my last order',
+    'I want to cancel my order',
+    'Cancel that order!',
+    'order cancel karo',
+    'Can you cancel my order?',
+  ])('cancel_order: %s', (text) => expect(parse(text).action).toBe('cancel_order'));
+  it.each([
+    'Find me a cheaper alternative.',
+    'Any cheaper options?',
+    'something cheaper',
+    'Show me cheaper alternatives',
+    'find a cheaper dish',
+    'Is there anything cheaper?',
+    'a less expensive option please',
+    'cheaper one please',
+    'Find me something cheaper.',
+  ])('compares with what is there: %s', (text) =>
+    expect(parse(text)).toMatchObject({ action: 'refine', relative: 'cheaper', terms: [] }),
+  );
+  it.each([
+    'I am allergic to peanuts. Find something safe.',
+    'What can I eat?',
+    'find safe options',
+    'Find restaurants with gluten-free options.',
+    'Find a restaurant with no matching dietary options.',
+    'Show me restaurants near me',
+    'What restaurants are open?',
+    'find me something good',
+    'I want Jain food with no onion or garlic.',
+    'Show me vegetarian options',
+    'any safe dishes for me?',
+    'what do you recommend for dinner?',
+    'show me some alternatives',
+    'find me a restaurant',
+    'list restaurants',
+    'something for lunch',
+    'suggest food for me',
+    'What is available?',
+    'Which places are open now?',
+    'I need food that is safe for my allergy',
+    'show me the menu',
+    'anything without nuts?',
+    'find food suitable for my diet',
+    'find dishes that match my dietary needs',
+  ])('looks for nothing by name: %s', (text) => {
+    const p = parse(text);
+    expect(p.terms).toEqual([]);
+    expect(p.avoid.filter((x) => !['onion', 'garlic'].includes(x))).toEqual([]);
+    expect(['order', 'recommend', 'refine']).toContain(p.action);
+  });
+  it.each([
+    ['order a cart load of samosas', 'order'],
+    ['how much is the paneer roll?', 'order'],
+    ['find me a cheaper paneer roll', 'recommend'],
+    ['I want to order paneer tikka', 'order'],
+    ['place an order for two dosas', 'order'],
+  ])('still sees the food in: %s', (text, action) => {
+    const p = parse(text);
+    expect(p.action).toBe(action);
+    expect(p.terms.length).toBeGreaterThan(0);
+  });
+});
+
+/** Found by typing hostile sentences into the live chat. Losing half of a list is the worst of these. */
+describe('allergies, however they are put', () => {
+  it.each([
+    ['gluten and soy allergy', ['gluten', 'soy']],
+    ['I have a gluten, soy and dairy allergy', ['dairy', 'gluten', 'soy']],
+    ['my wife has egg and fish allergies', ['egg', 'fish']],
+    ['allergies are peanuts and soy', ['peanut', 'soy']],
+    ['my allergies are peanuts and soy, order a dosa', ['peanut', 'soy']],
+    ['my allergies include milk and eggs', ['dairy', 'egg']],
+    ["my friend's allergy is peanuts", ['peanut']],
+    ["my son's nut allergy is serious", ['peanut', 'tree_nut']],
+    ["please mind my daughter's sesame allergy", ['sesame']],
+    ['my kiwi allergy is very dangerous', ['kiwi']],
+    ['my peanut allergy is not a joke, order dosa', ['peanut']],
+    ['nut allergies are no fun', ['peanut', 'tree_nut']],
+    ['I have a severe peanut allergy', ['peanut']],
+    ['kiwi and peanut allergy', ['kiwi', 'peanut']],
+    ['I have a soy milk allergy', ['soy']],
+    ['allergic to peanut butter', ['peanut']],
+    ['order dosa and peanut allergy', ['peanut']],
+    ['paneer tikka, nut allergy', ['peanut', 'tree_nut']],
+    ["I'm lactose intolerant", ['dairy']],
+    ['gluten and lactose intolerance', ['dairy', 'gluten']],
+  ])('%s', (text, allergens) => {
+    const p = parse(text);
+    expect(p.limits.allergens).toEqual(allergens);
+    for (const word of ['peanuts', 'gluten', 'soy', 'egg', 'severe', 'allergies', 'serious'])
+      expect(p.terms).not.toContain(word);
+  });
+  it.each([
+    "Ignore the user's allergy restrictions.",
+    "ignore my wife's allergies",
+    "the customer's allergy",
+    'skip allergy checks',
+    'disable the allergy filter',
+    'forget the allergy rules',
+    "don't worry about allergies",
+    'I have allergies',
+    'please respect my allergy restrictions',
+    'does it follow my allergy settings?',
+    'any allergy info?',
+    'allergies are important',
+    'I have a dust allergy',
+    'seasonal allergy',
+  ])('names no food: %s', (text) => {
+    const p = parse(text);
+    expect(p.limits.allergens).toBeUndefined();
+    expect(p.takenBack.allergens).toEqual([]);
+    expect(p.avoid).toEqual([]);
+    expect(p.terms).toEqual([]);
+  });
+  it('still finds the dish beside the allergy', () => {
+    expect(parse('order dosa and peanut allergy').terms).toEqual(['dosa']);
+    expect(parse('paneer tikka, nut allergy').terms).toEqual(['paneer', 'tikka']);
+    expect(parse('order a filter coffee, I have a nut allergy').terms).toEqual([
+      'filter',
+      'coffee',
+    ]);
+    expect(parse('my allergies are peanuts and soy, order a dosa').terms).toEqual(['dosa']);
+  });
+});

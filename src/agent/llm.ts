@@ -77,7 +77,7 @@ export async function runLlm(
   o.history.forEach((m) => amounts.text(m.content, m.role === 'user'));
   const removed: string[] = [];
   const checked = (text: string) => {
-    const g = ground(text, [...s.seen.values()], amounts, optionLine);
+    const g = ground(text, [...s.seen.values()], amounts, optionLine, [...s.record.values()]);
     removed.push(...g.removed);
     return g;
   };

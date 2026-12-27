@@ -100,6 +100,7 @@ const Cart = {
       diet: z.string(),
       jain_friendly: z.boolean(),
       allergens: z.array(z.string()),
+      allergen_info_available: z.boolean(),
       spice_level: z.number().nullable(),
       added_by: z.string().nullable().describe('In a group order, who the dish is for'),
       yours: z.boolean().describe('False for dishes other people added to a group order'),

@@ -1,0 +1,194 @@
+{
+  "summary": {
+    "target": "https://twiggy-genie-5g2a.onrender.com",
+    "at": "2026-12-26T22:52:25.735Z",
+    "pass": 26,
+    "fail": 0,
+    "blocked": 0,
+    "not_tested": 0
+  },
+  "results": [
+    {
+      "area": "Desktop",
+      "name": "the page opens and shows the login form",
+      "status": "PASS",
+      "detail": "2158 ms",
+      "ms": 2158
+    },
+    {
+      "area": "Desktop",
+      "name": "a wrong password is explained",
+      "status": "PASS",
+      "detail": "Incorrect email or password, or the account is temporarily locked.",
+      "ms": 876
+    },
+    {
+      "area": "Desktop",
+      "name": "signing up with a diet, an allergy and a budget",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1495
+    },
+    {
+      "area": "Desktop",
+      "name": "chat shows that it is working, then real suggestions",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2401
+    },
+    {
+      "area": "Desktop",
+      "name": "choosing one leads to a bill, and only a yes orders it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1828
+    },
+    {
+      "area": "Desktop",
+      "name": "the order can be followed live, and cancelled",
+      "status": "PASS",
+      "detail": "",
+      "ms": 608
+    },
+    {
+      "area": "Desktop",
+      "name": "browsing: search, menu, add to the cart, change and empty it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3101
+    },
+    {
+      "area": "Desktop",
+      "name": "the profile is shown, saved and used",
+      "status": "PASS",
+      "detail": "",
+      "ms": 330
+    },
+    {
+      "area": "Desktop",
+      "name": "past conversations survive a reload",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3149
+    },
+    {
+      "area": "Desktop",
+      "name": "a lost connection is explained, and sending again works",
+      "status": "PASS",
+      "detail": "Genie could not answer. Please try again. Send again",
+      "ms": 4975
+    },
+    {
+      "area": "Desktop",
+      "name": "nothing sticks out sideways, and every control has a name",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1737
+    },
+    {
+      "area": "Desktop",
+      "name": "logging out",
+      "status": "PASS",
+      "detail": "",
+      "ms": 874
+    },
+    {
+      "area": "Desktop",
+      "name": "no script errors and no failed requests",
+      "status": "PASS",
+      "detail": "",
+      "ms": 0
+    },
+    {
+      "area": "Phone",
+      "name": "the page opens and shows the login form",
+      "status": "PASS",
+      "detail": "1182 ms",
+      "ms": 1182
+    },
+    {
+      "area": "Phone",
+      "name": "a wrong password is explained",
+      "status": "PASS",
+      "detail": "Incorrect email or password, or the account is temporarily locked.",
+      "ms": 865
+    },
+    {
+      "area": "Phone",
+      "name": "signing up with a diet, an allergy and a budget",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1614
+    },
+    {
+      "area": "Phone",
+      "name": "chat shows that it is working, then real suggestions",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3519
+    },
+    {
+      "area": "Phone",
+      "name": "choosing one leads to a bill, and only a yes orders it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2012
+    },
+    {
+      "area": "Phone",
+      "name": "the order can be followed live, and cancelled",
+      "status": "PASS",
+      "detail": "",
+      "ms": 670
+    },
+    {
+      "area": "Phone",
+      "name": "browsing: search, menu, add to the cart, change and empty it",
+      "status": "PASS",
+      "detail": "",
+      "ms": 3384
+    },
+    {
+      "area": "Phone",
+      "name": "the profile is shown, saved and used",
+      "status": "PASS",
+      "detail": "",
+      "ms": 428
+    },
+    {
+      "area": "Phone",
+      "name": "past conversations survive a reload",
+      "status": "PASS",
+      "detail": "",
+      "ms": 2558
+    },
+    {
+      "area": "Phone",
+      "name": "a lost connection is explained, and sending again works",
+      "status": "PASS",
+      "detail": "Genie could not answer. Please try again. Send again",
+      "ms": 2971
+    },
+    {
+      "area": "Phone",
+      "name": "nothing sticks out sideways, and every control has a name",
+      "status": "PASS",
+      "detail": "",
+      "ms": 1729
+    },
+    {
+      "area": "Phone",
+      "name": "logging out",
+      "status": "PASS",
+      "detail": "",
+      "ms": 266
+    },
+    {
+      "area": "Phone",
+      "name": "no script errors and no failed requests",
+      "status": "PASS",
+      "detail": "",
+      "ms": 0
+    }
+  ]
+}

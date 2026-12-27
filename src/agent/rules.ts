@@ -450,7 +450,12 @@ async function find(
     offer(s);
     return `That was everything I have${p.terms.length ? ` for ${p.terms.join(' ')}` : ''} that fits you:\n${listText(before)}\nWould you like one of these, or a different dish?`;
   }
-  if (!list.length) return nothingFound(s, p, base, close, hidden, within, unmatched);
+  if (!list.length) {
+    // What no menu has is forgotten, or "something cheaper" would look for it again.
+    if (st.search) st.search.terms = p.terms.filter((t) => !unmatched.includes(t));
+    const asked = cap === undefined ? base : { ...base, max_price: cap };
+    return nothingFound(s, p, asked, close, hidden, within, unmatched);
+  }
 
   const options = list.map((f) => f.o);
   st.options = options.slice(0, 5);
@@ -844,6 +849,13 @@ async function swap(s: Session, p: Parsed): Promise<string> {
   return replaceLine(s, c.data, line, p, `Swapped ${line.name} for`);
 }
 
+const MOST = {
+  cheaper: 'cheapest',
+  faster: 'fastest',
+  less_spicy: 'mildest',
+  more_spicy: 'spiciest',
+} as const;
+
 async function replaceLine(
   s: Session,
   cart: CartView,
@@ -893,7 +905,8 @@ async function replaceLine(
         ? p
         : { ...p, terms: last?.terms ?? [], category: last?.category ?? null };
     const { max_price: _m, ...taste } = base;
-    return `${kept} ${await find(
+    const { stage } = s.state;
+    const elsewhere = await find(
       s,
       { ...like, quantity, action: 'order', from: null },
       {
@@ -902,7 +915,15 @@ async function replaceLine(
         ...(p.relative === 'less_spicy' ? { max_spice: Math.max(0, old - 1) } : {}),
         ...(p.relative === 'more_spicy' ? { min_spice: Math.min(5, old + 1) } : {}),
       },
-    )}`;
+    );
+    if (p.relative && !s.state.options.length) {
+      s.setStage(stage);
+      return showBill(
+        s,
+        `${line.name} is already the ${MOST[p.relative]} ${[...like.terms, 'dish'].join(' ')} I have that fits you.`,
+      );
+    }
+    return `${kept} ${elsewhere}`;
   }
   affordable.sort((a, b) => rank(p)({ d: a }, { d: b }));
   const next = affordable[0]!;
@@ -969,9 +990,10 @@ async function compare(s: Session, p: Parsed): Promise<string> {
     { ...p, ...last, quantity: p.quantity ?? last?.quantity ?? null, action: 'recommend' },
     beat[p.relative!],
   );
-  return s.state.options.some((o) => !shown.includes(o))
-    ? reply
-    : `Those are the ${p.relative === 'cheaper' ? 'cheapest' : p.relative === 'faster' ? 'fastest' : p.relative === 'less_spicy' ? 'mildest' : 'spiciest'} I have that fit.\n${reply}`;
+  if (s.state.options.length) return reply;
+  s.state.options = shown;
+  offer(s);
+  return `Those are the ${MOST[p.relative!]} I have that fit:\n${listText(shown)}\nWhich one should I add?`;
 }
 
 async function usual(s: Session, p: Parsed): Promise<string> {
@@ -1016,8 +1038,16 @@ async function usual(s: Session, p: Parsed): Promise<string> {
 async function about(s: Session, p: Parsed): Promise<string> {
   const c = await s.call<CartView>('view_cart');
   if (!c.ok) return c.error.message;
-  const facts = (d: Pick<Option, 'name' | 'diet' | 'spice_level' | 'allergens'>) =>
-    `**${d.name}** is ${({ veg: 'vegetarian', egg: 'made with egg', nonveg: 'non-vegetarian' } as Record<string, string>)[d.diet] ?? 'of unknown diet type'}${d.spice_level === null ? '' : `, spice level ${d.spice_level} of 5`}. ${d.allergens?.length ? `Listed allergens: ${d.allergens.map(allergenLabel).join(', ')}.` : 'No allergens are listed.'}`;
+  const listed = (allergens: string[] | undefined, known: boolean | undefined) =>
+    allergens?.length
+      ? `Listed allergens: ${allergens.map(allergenLabel).join(', ')}.`
+      : known === false
+        ? 'The restaurant has not said which allergens it contains.'
+        : 'No allergens are listed.';
+  const facts = (
+    d: Pick<Option, 'name' | 'diet' | 'spice_level' | 'allergens' | 'allergens_known'>,
+  ) =>
+    `**${d.name}** is ${({ veg: 'vegetarian', egg: 'made with egg', nonveg: 'non-vegetarian' } as Record<string, string>)[d.diet] ?? 'of unknown diet type'}${d.spice_level === null ? '' : `, spice level ${d.spice_level} of 5`}. ${listed(d.allergens, d.allergens_known)}`;
   const caveat = "Restaurants don't always list ingredients, so I can't rule out anything else.";
   if (s.state.stage === 'RECOMMENDING' && s.state.options.length) {
     // An allergy or diet stated with the question applies to the suggestions too, so they are redone.
@@ -1033,7 +1063,7 @@ async function about(s: Session, p: Parsed): Promise<string> {
   if (typeof line === 'string') return line;
   return showBill(
     s,
-    `${facts(line)}${line.jain_friendly ? ' It is Jain-friendly.' : ''} ${caveat}`,
+    `${facts({ ...line, allergens_known: line.allergen_info_available })}${line.jain_friendly ? ' It is Jain-friendly.' : ''} ${caveat}`,
   );
 }
 
@@ -1055,7 +1085,11 @@ async function track(s: Session): Promise<string> {
     if (c.ok && c.data.items.length) return showBill(s, 'No, nothing has been ordered yet.');
   }
   const o = await latestOrder(s);
-  if (typeof o === 'string') return o;
+  if (typeof o === 'string') {
+    // "When will it arrive?" about a cart that is still waiting for a yes.
+    const c = await s.call<CartView>('view_cart');
+    return c.ok && c.data.items.length ? showBill(s, 'Nothing has been ordered yet.') : o;
+  }
   const r = await s.call<OrderView>('track_order', { order_id: o.order_id });
   return r.ok ? orderText(r.data) : r.error.message;
 }

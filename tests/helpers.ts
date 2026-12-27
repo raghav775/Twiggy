@@ -16,7 +16,7 @@ export type Loose = any;
 
 /** A real HTTP server on a real Postgres database, with the fixture catalog loaded fresh. */
 export async function startServer(
-  over: Partial<Record<keyof Config, string>> = {},
+  over: Partial<Record<keyof Config | 'RENDER', string>> = {},
   providers: LlmProvider[] = [],
 ) {
   const config = loadConfig({

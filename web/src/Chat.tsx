@@ -382,6 +382,11 @@ function Reply({
           The AI model could not answer just now, so Twiggy&apos;s own engine did.
         </p>
       )}
+      {msg.meta.engine === 'rules (message limit)' && (
+        <p className="text-dim text-xs">
+          You have used this hour&apos;s share of the AI model, so Twiggy&apos;s own engine answers.
+        </p>
+      )}
       {msg.error && (
         <Notice>
           {msg.error}{' '}

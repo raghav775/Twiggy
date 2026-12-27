@@ -1,6 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { BlockList, isIP } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cookie from '@fastify/cookie';
@@ -15,8 +14,10 @@ import { Genie } from '../agent/genie.js';
 import { createProviders } from '../agent/providers/index.js';
 import type { LlmProvider } from '../agent/providers/types.js';
 import type { Config } from '../config.js';
+import { settingsToFix } from '../config.js';
 import { AppError } from '../errors.js';
 import { createMcpServer, toAppError } from '../mcp/server.js';
+import { clientAddress, trustedHops } from './client-address.js';
 import {
   AddInput,
   JoinGroupInput,
@@ -39,28 +40,8 @@ declare module 'fastify' {
   }
 }
 
-const privateNet = new BlockList();
-for (const [net, bits] of [
-  ['127.0.0.0', 8],
-  ['10.0.0.0', 8],
-  ['172.16.0.0', 12],
-  ['192.168.0.0', 16],
-  ['100.64.0.0', 10],
-  ['169.254.0.0', 16],
-] as const)
-  privateNet.addSubnet(net, bits, 'ipv4');
-privateNet.addAddress('::1', 'ipv6');
-privateNet.addSubnet('fc00::', 7, 'ipv6');
-privateNet.addSubnet('fe80::', 10, 'ipv6');
-/**
- * Believes a fixed number of X-Forwarded-For hops, and only when the connection itself comes
- * from a private network, so someone reaching the app directly cannot invent an address.
- */
-const trustedHops = (hops: number) =>
-  hops === 0
-    ? false
-    : (address: string, hop: number) =>
-        hop < hops && (hop > 0 || privateNet.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4'));
+const isApi = (url: string) => /^\/(api|mcp)\b/.test(url);
+const MAX_TRACKING_STREAMS = 20;
 
 export async function buildApp(
   config: Config,
@@ -69,6 +50,7 @@ export async function buildApp(
   ownProviders?: LlmProvider[],
 ) {
   const prod = config.NODE_ENV === 'production';
+  const addressOf = clientAddress(config);
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
@@ -92,11 +74,15 @@ export async function buildApp(
     },
   });
   await app.register(cookie);
+  // Answers about an account, and tokens above all, must not stay behind in a cache.
+  app.addHook('onRequest', async (req, reply) => {
+    if (isApi(req.url)) reply.header('Cache-Control', 'no-store');
+  });
   await app.register(rateLimit, {
     max: config.RATE_LIMIT_PER_MINUTE,
     timeWindow: '1 minute',
     // Per token when there is one, so clients behind one address do not starve each other.
-    keyGenerator: (req) => tokenOf(req) ?? req.ip,
+    keyGenerator: (req) => tokenOf(req) ?? addressOf(req),
     errorResponseBuilder: (_req, ctx) =>
       new AppError('RATE_LIMITED', `Too many requests. Try again in ${ctx.after}.`, 429),
   });
@@ -139,7 +125,7 @@ export async function buildApp(
   const invalidTokens = app.createRateLimit({
     max: Math.max(5, Math.round(config.RATE_LIMIT_PER_MINUTE / 5)),
     timeWindow: '1 minute',
-    keyGenerator: (req) => `invalid:${req.ip}`,
+    keyGenerator: (req) => `invalid:${addressOf(req)}`,
   });
   async function authenticate(req: FastifyRequest, token: string | undefined) {
     try {
@@ -158,6 +144,8 @@ export async function buildApp(
     checkOrigin(req);
   }
   const uid = (req: FastifyRequest) => req.session!.userId;
+  /** Open tracking streams per user. */
+  const tracking = new Map<string, number>();
 
   app.get('/health', { config: { rateLimit: false } }, async (_req, reply) => {
     try {
@@ -170,6 +158,31 @@ export async function buildApp(
   });
 
   // --- Remote MCP endpoint (Streamable HTTP, stateless) ----------------------
+  // Clients may run in a browser on any site. They are let in by their bearer token alone: the login
+  // cookie is not accepted here, and without Allow-Credentials a browser would not send it either.
+  app.addHook('onRequest', async (req, reply) => {
+    if (!/^\/mcp(?:\?|$)/.test(req.url)) return;
+    // Set on the raw response as well, because the MCP transport writes its answers there.
+    for (const [name, value] of Object.entries({
+      'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id, Retry-After',
+    })) {
+      reply.raw.setHeader(name, value);
+      reply.header(name, value);
+    }
+  });
+  app.options('/mcp', async (_req, reply) =>
+    reply
+      .code(204)
+      .header('Access-Control-Allow-Methods', 'POST, OPTIONS')
+      .header(
+        'Access-Control-Allow-Headers',
+        'authorization, content-type, accept, mcp-protocol-version, mcp-session-id, last-event-id',
+      )
+      .header('Access-Control-Max-Age', '600')
+      .send(),
+  );
   app.post('/mcp', async (req, reply) => {
     let session;
     try {
@@ -190,8 +203,9 @@ export async function buildApp(
       enableJsonResponse: true,
     });
     reply.raw.on('close', () => {
-      void transport.close();
-      void server.close();
+      Promise.all([transport.close(), server.close()]).catch((err: unknown) =>
+        req.log.warn({ err }, 'closing an MCP request failed'),
+      );
     });
     reply.hijack();
     // The cast works around an exactOptionalPropertyTypes mismatch inside the SDK's own types.
@@ -236,7 +250,7 @@ export async function buildApp(
       rateLimit: {
         max: config.AUTH_RATE_LIMIT_PER_MINUTE,
         timeWindow: '1 minute',
-        keyGenerator: (r: FastifyRequest) => r.ip,
+        keyGenerator: addressOf,
       },
     },
   };
@@ -275,7 +289,7 @@ export async function buildApp(
     ),
   );
   const perAddress = {
-    config: { rateLimit: { keyGenerator: (r: FastifyRequest) => r.ip } },
+    config: { rateLimit: { keyGenerator: addressOf } },
   };
   app.post('/api/eval/token', perAddress, async (req, reply) => {
     if (!config.evalTokenEnabled) throw new AppError('NOT_FOUND', 'Not found.', 404);
@@ -299,7 +313,7 @@ export async function buildApp(
     ? { providers: ownProviders, problems: [] }
     : createProviders(config);
   // A wrong setting for the assistant is no reason to stop taking orders.
-  for (const p of problems) app.log.warn(p);
+  for (const p of [...problems, ...settingsToFix(config)]) app.log.warn(p);
   const genie = new Genie(pool, config, providers, mcpUrl, app.log);
   app.log.info({ genie: genie.status.engine }, 'genie is ready');
 
@@ -457,26 +471,43 @@ export async function buildApp(
     /** Live tracking over server-sent events; ends when the order does. */
     r.get('/api/orders/:id/events', async (req, reply) => {
       const id = (req.params as { id: string }).id;
-      let view = await orders.trackOrder(pool, uid(req), id, config.LIFECYCLE_SPEED);
-      const sse = openSse(reply);
-      sse.send('order', view);
-      while (!sse.closed && view.estimated_delivery_at) {
-        await new Promise((ok) => setTimeout(ok, 1500));
-        if (sse.closed) break;
-        const before = view.status;
-        view = await orders.trackOrder(pool, uid(req), id, config.LIFECYCLE_SPEED);
-        if (view.status !== before) sse.send('order', view);
-        else sse.ping();
+      const user = uid(req);
+      // Each open stream asks the database for news, so nobody gets to hold an unlimited number.
+      const open = tracking.get(user) ?? 0;
+      if (open >= MAX_TRACKING_STREAMS)
+        throw new AppError('RATE_LIMITED', 'Too many orders are being followed at once.', 429);
+      tracking.set(user, open + 1);
+      try {
+        let view = await orders.trackOrder(pool, user, id, config.LIFECYCLE_SPEED);
+        const sse = openSse(reply);
+        try {
+          sse.send('order', view);
+          while (!sse.closed && view.estimated_delivery_at) {
+            await new Promise((ok) => setTimeout(ok, 1500));
+            if (sse.closed) break;
+            const before = view.status;
+            view = await orders.trackOrder(pool, user, id, config.LIFECYCLE_SPEED);
+            if (view.status !== before) sse.send('order', view);
+          }
+        } catch (err) {
+          // The headers are out, so all that is left is to end the stream. The browser opens a new one.
+          req.log.error({ err }, 'order tracking failed');
+        }
+        sse.end();
+      } finally {
+        const left = tracking.get(user)! - 1;
+        if (left) tracking.set(user, left);
+        else tracking.delete(user);
       }
-      sse.end();
     });
   });
 
   const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../dist/web');
   if (existsSync(webRoot)) await app.register(fastifyStatic, { root: webRoot });
   app.setNotFoundHandler(async (req, reply) => {
-    if (existsSync(webRoot) && req.method === 'GET' && !/^\/(api|mcp)\b/.test(req.url))
-      return reply.sendFile('index.html');
+    // A name with a dot asks for a file. Answering a missing script with a web page would hide the problem.
+    const isPage = !isApi(req.url) && !req.url.split('?')[0]!.includes('.');
+    if (existsSync(webRoot) && req.method === 'GET' && isPage) return reply.sendFile('index.html');
     return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'Not found.' } });
   });
   return app;
@@ -499,7 +530,8 @@ const fromQuery = <S extends z.ZodRawShape>(shape: S) =>
 const SearchQuery = fromQuery({ ...SearchInput, include_closed: z.boolean().optional() });
 const MenuQuery = fromQuery(MenuInput);
 
-export function openSse(reply: FastifyReply) {
+/** A quiet stream says something this often. Proxies and browsers give up on one that stays silent. */
+export function openSse(reply: FastifyReply, pingMs = 15_000) {
   reply.hijack();
   const raw = reply.raw;
   raw.writeHead(200, {
@@ -513,13 +545,16 @@ export function openSse(reply: FastifyReply) {
     send: (event: string, data: unknown) => {
       if (!state.closed) raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     },
-    ping: () => {
-      if (!state.closed) raw.write(': ping\n\n');
-    },
     end: () => {
       if (!state.closed) raw.end();
     },
   };
-  raw.on('close', () => (state.closed = true));
+  const pings = setInterval(() => {
+    if (!state.closed) raw.write(': ping\n\n');
+  }, pingMs);
+  raw.on('close', () => {
+    state.closed = true;
+    clearInterval(pings);
+  });
   return state;
 }

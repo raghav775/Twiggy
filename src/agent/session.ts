@@ -35,6 +35,8 @@ export interface Option {
   diet: string;
   /** Missing in conversations saved before suggestions carried it. */
   allergens?: string[];
+  allergens_known?: boolean;
+  jain?: boolean;
 }
 
 /** Structured memory of a conversation, stored server-side and never editable by a model. */
@@ -156,7 +158,7 @@ const CHANGES_CART = new Set([
  *  - place_order needs a preview from an earlier turn plus a user message that is pure agreement;
  *  - a total above INR 2,000 needs a second agreement, given after the amount was shown;
  *  - the confirmation id is held here and never shown to a model;
- *  - cancel_order needs the user to have asked for it;
+ *  - cancel_order needs the user to have asked for it, and one request cancels one order;
  *  - limits stated in the chat can be tightened, but a model cannot drop or raise one.
  */
 export class Session {
@@ -177,6 +179,8 @@ export class Session {
   } = { cuisines: [], spice_level: null, remember_orders: true, budget: 500 };
   /** Dishes the tools returned, which are the only ones a reply may suggest. */
   readonly seen = new Map<string, Option>();
+  /** Every dish the tools described, also those that do not suit the user. */
+  readonly record = new Map<string, Option>();
   private seq = 0;
   /** Captured before anything runs, so a preview made in this turn can never be placed in it. */
   private readonly pendingAtStart: GenieState['pending'];
@@ -195,7 +199,10 @@ export class Session {
     this.pendingAtStart = state.pending;
     this.stageAtStart = state.stage;
     this.startsOver = parse(userText).action === 'clear';
-    state.options.forEach((o) => this.seen.set(o.dish_id, o));
+    state.options.forEach((o) => {
+      this.seen.set(o.dish_id, o);
+      this.record.set(o.dish_id, o);
+    });
   }
 
   static async open(o: {
@@ -274,8 +281,25 @@ export class Session {
         },
       };
     }
-    if (name === 'cancel_order' && !mentionsCancel(this.userText))
-      return deny('NEEDS_USER_REQUEST', 'The user did not ask to cancel an order. Ask them first.');
+    if (name === 'cancel_order') {
+      if (!mentionsCancel(this.userText))
+        return deny(
+          'NEEDS_USER_REQUEST',
+          'The user did not ask to cancel an order. Ask them first.',
+        );
+      const named = this.userText.toUpperCase().match(/\bTWG-[A-Z0-9]+/g);
+      if (named && !named.includes(String(args.order_id).toUpperCase()))
+        return deny('NEEDS_USER_REQUEST', `The user asked to cancel ${named.join(', ')} only.`);
+      const several = named ?? /\b(?:all|both|every|each|orders|sab|sabhi|saare|dono)\b/i;
+      if (
+        !(Array.isArray(several) || several.test(this.userText)) &&
+        this.trace.some((t) => t.ok && t.name === name)
+      )
+        return deny(
+          'NEEDS_USER_REQUEST',
+          'The user asked to cancel one order, and that is done. Ask before cancelling another.',
+        );
+    }
     // Closing a group throws away other people's choices, so it has to be the user's idea.
     if (name === 'leave_group_order' && !mentionsLeaving(this.userText))
       return deny('NEEDS_USER_REQUEST', 'The user did not ask to leave or close the group order.');
@@ -399,15 +423,20 @@ export class Session {
       const found = (data as SearchResult).restaurants.flatMap((x) =>
         x.matching_dishes.map((d) => toOption(d, x.name)),
       );
-      found.forEach((o) => this.seen.set(o.dish_id, o));
+      found.forEach((o) => {
+        this.seen.set(o.dish_id, o);
+        this.record.set(o.dish_id, o);
+      });
       this.state.options = found.slice(0, 10);
       if (this.state.stage === 'IDLE' || this.state.stage === 'ORDER_PLACED')
         this.setStage('RECOMMENDING');
     } else if (name === 'get_menu') {
       const m = data as { restaurant: { name: string }; items: DishView[] };
-      m.items
-        .filter((d) => d.suitable_for_you)
-        .forEach((d) => this.seen.set(d.dish_id, toOption(d, m.restaurant.name)));
+      for (const d of m.items) {
+        const o = toOption(d, m.restaurant.name);
+        this.record.set(d.dish_id, o);
+        if (d.suitable_for_you) this.seen.set(d.dish_id, o);
+      }
     } else if (name === 'preview_order') {
       const p = data as {
         confirmation_id: string;
@@ -462,6 +491,8 @@ export const toOption = (d: DishView, restaurant: string): Option => ({
   rating: d.rating,
   diet: d.diet,
   allergens: d.allergens,
+  allergens_known: d.allergen_info_available,
+  jain: d.jain_friendly,
 });
 
 function summarise(name: string, r: ToolResult<unknown>): string {

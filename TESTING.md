@@ -4,10 +4,10 @@
 | ----------- | -------------------------- | ----------------------------------------------------------------------- | -------------------- |
 | Unit        | `npm run test:unit`        | Domain rules, request parsing, dataset conversion, the evaluation judge | Nothing              |
 | Integration | `npm run test:integration` | API, MCP, Genie, groups and the official dataset, over real HTTP        | PostgreSQL           |
-| Browser     | `npm run test:e2e`         | 9 journeys, each on desktop and phone sizes                             | PostgreSQL, Chromium |
+| Browser     | `npm run test:e2e`         | 15 journeys, each on desktop and phone sizes                            | PostgreSQL, Chromium |
 | Evaluation  | `npm run eval`             | The 40 official requests                                                | PostgreSQL           |
 
-`npm test` runs the unit and integration suites together: 629 tests. No suite in this table needs an API key or contacts a model provider. Parts can be run alone with `npm run test:mcp`, `test:guardrails`, `test:injection` and `test:providers`.
+`npm test` runs the unit and integration suites together: 811 tests. No suite in this table needs an API key or contacts a model provider. Parts can be run alone with `npm run test:mcp`, `test:guardrails`, `test:injection` and `test:providers`.
 
 ## Setup
 
@@ -56,12 +56,13 @@ The simulated user says yes to a bill, takes the first suggestion, gives an addr
 
 `unit/judge.test.ts` feeds the judge wrong answers to prove it fails them.
 
-| Option            | Effect                                                         |
-| ----------------- | -------------------------------------------------------------- |
-| `--only 1,5,8`    | Run some requests                                              |
-| `--url https://…` | Test a running server. Set `EVAL_TOKEN_SECRET` if it needs one |
-| `--out name`      | Write to another file instead of `evals/results/latest`        |
-| `--verbose`       | Print each conversation                                        |
+| Option            | Effect                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------- |
+| `--only 1,5,8`    | Run some requests                                                                        |
+| `--url https://…` | Test a running server. Set `EVAL_TOKEN_SECRET` if it needs one                           |
+| `--signup`        | With `--url`: use ordinary accounts, for a server whose evaluation secret you don't have |
+| `--out name`      | Write to another file instead of `evals/results/latest`                                  |
+| `--verbose`       | Print each conversation                                                                  |
 
 ### Four kinds of result, never mixed
 
@@ -89,6 +90,20 @@ It runs 23 extra tasks (`evals/tasks.ts`: allergies stated in passing, vague yes
 A full local run is also stored in the `eval_runs` and `eval_results` tables of the database in `DATABASE_URL`, so runs can be compared.
 
 The command exits with an error if any request fails a check.
+
+### Checking a deployed server
+
+These use the server from the outside, one request at a time, with accounts of their own and simulated orders. Results go to `evals/results/live`. Each check ends as PASS, FAIL, BLOCKED or NOT TESTED.
+
+| Command (each with `-- --url https://…`) | What it does                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run audit:live`                     | Site, errors, tokens, search, all MCP tools, food rules, the life of an order, security. With `EVAL_TOKEN_SECRET` set also the evaluation token |
+| `npm run audit:prompts`                  | 12 everyday requests and six hostile sentences in the chat, checked against the raw dataset                                                     |
+| `npm run audit:browser`                  | A visitor's journey in Chromium at desktop and phone size, with screenshots                                                                     |
+| `npm run audit:expiry`                   | Waits ten minutes, then tries to order with the expired confirmation                                                                            |
+| `npm run eval`                           | The 40 official requests                                                                                                                        |
+
+`npm run audit:report -- --commit <deployed commit>` turns what they recorded into [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md).
 
 ## Continuous integration
 

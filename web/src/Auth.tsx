@@ -21,7 +21,7 @@ export const ALLERGENS = [
   'shellfish',
 ];
 
-export function Auth({ onDone }: { onDone: () => void }) {
+export function Auth({ ended, onDone }: { ended: boolean; onDone: () => void }) {
   const [mode, setMode] = useState<'signup' | 'login'>('login');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -83,6 +83,7 @@ export function Auth({ onDone }: { onDone: () => void }) {
       <section className="grid place-items-center bg-white p-6 sm:p-12">
         <form onSubmit={submit} className="w-full max-w-md space-y-4">
           <h2 className="text-2xl font-bold">{signup ? 'Create your account' : 'Log in'}</h2>
+          {ended && !error && <Notice>You were logged out. Log in again to go on.</Notice>}
           {error && <Notice>{error}</Notice>}
           {signup && (
             <label className="block text-sm font-medium">

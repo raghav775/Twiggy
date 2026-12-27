@@ -172,8 +172,12 @@ export class Genie {
           !needsNoModel(s, parsed) &&
           !(await this.isAboutNothing(s, o, parsed))
         ) {
-          const said = await this.modelTurn(model, s, o, profile, history, parsed, signal);
-          [reply, engine, answer] = [said.reply, said.engine, said.answer];
+          if (await this.isOverLimit(o.userId)) {
+            [reply, engine] = [await runRules(s, parsed), 'rules (message limit)'];
+          } else {
+            const said = await this.modelTurn(model, s, o, profile, history, parsed, signal);
+            [reply, engine, answer] = [said.reply, said.engine, said.answer];
+          }
         } else reply = await runRules(s, parsed);
       }
       // A "yes" is only ever an answer to the preview directly above it. Once the conversation
@@ -217,6 +221,16 @@ export class Genie {
       [o.conversationId, reply, JSON.stringify(meta)],
     );
     return { reply, engine, meta };
+  }
+
+  /** Whether this user has had their share of the free model allowance for the hour. */
+  private async isOverLimit(userId: string): Promise<boolean> {
+    const { rows } = await this.pool.query(
+      `SELECT count(*)::int AS n FROM conversation_messages m JOIN conversations c ON c.id=m.conversation_id
+       WHERE c.user_id=$1 AND m.created_at > now() - interval '1 hour' AND jsonb_typeof(m.meta->'usage')='object'`,
+      [userId],
+    );
+    return rows[0].n >= this.config.GENIE_MODEL_MESSAGES_PER_HOUR;
   }
 
   /** A turn planned by a model, or by the rules engine when no model can answer. */
