@@ -114,6 +114,8 @@ export async function runLlm(
   const idle = () => s.trace.length === start;
   const changed = () => s.trace.slice(start).some((t) => t.ok && CHANGES.has(t.name));
   let reminded = false;
+  // Dishes that a search returned, and dishes it left out because of the user's own limits.
+  const hits = { shown: 0, ruledOut: 0 };
   for (let i = 0; i < o.maxSteps; i++) {
     const step = await ask();
     usage.inputTokens += step.usage.inputTokens;
@@ -154,7 +156,9 @@ export async function runLlm(
         continue;
       }
       const searched = s.trace.slice(start).some((t) => t.name === 'search_restaurants');
-      if (o.wantsFood && searched && mayRetry && !g.options.length && !asks && !changed()) {
+      // Asking is fine, unless there is food for them and only their limits rule out what they named.
+      const leadsOn = asks && !(hits.ruledOut && !hits.shown);
+      if (o.wantsFood && searched && mayRetry && !g.options.length && !leadsOn && !changed()) {
         reminded = true;
         messages.push(
           { role: 'assistant', text: step.text, raw: step.raw },
@@ -176,6 +180,11 @@ export async function runLlm(
       const r = await s.call(c.name, c.input && u.args);
       const body = r.ok ? brief(c.name, r.data) : { error: r.error };
       failed ||= !r.ok;
+      if (r.ok && c.name === 'search_restaurants') {
+        const found = r.data as { total_dishes: number; hidden_matches: Record<string, number> };
+        hits.shown += found.total_dishes;
+        hits.ruledOut += Object.values(found.hidden_matches).reduce((a, n) => a + n, 0);
+      }
       amounts.data(body);
       results.push({ id: c.id, name: c.name, content: JSON.stringify(body), isError: !r.ok });
     }
@@ -213,7 +222,7 @@ const CHANGES = new Set([
 const CLAIMS_CHANGE =
   /\bI(?:'ve| have)? (?:just |now )?(?:added|removed|swapped|replaced|updated|changed)\b|(?:^|[.!\n] ?)(?:Done\b.{0,20})?(?:added|removed|swapped|replaced|updated)\b|\bcart (?:is|has been) (?:updated|changed)\b/i;
 const DEAD_END =
-  '<note>Your answer leaves the user with nothing to choose. Say what is missing, then list up to three dishes from the search results that do fit. If there are none, ask one short question.</note>';
+  '<note>Your answer leaves the user with nothing to choose. Say what is missing, then list up to three dishes from the search results that do fit. If there are none, search again without the dish or cuisine. If that finds nothing either, ask one short question.</note>';
 const LAST_STEP =
   '<note>You cannot call any more tools for this message. Answer now from the results above. If nothing fits, say so plainly and ask which limit to change.</note>';
 const REMINDER =

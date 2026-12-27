@@ -7,7 +7,7 @@
 | Browser     | `npm run test:e2e`         | 15 journeys, each on desktop and phone sizes                            | PostgreSQL, Chromium |
 | Evaluation  | `npm run eval`             | The 40 official requests                                                | PostgreSQL           |
 
-`npm test` runs the unit and integration suites together: 811 tests. No suite in this table needs an API key or contacts a model provider. Parts can be run alone with `npm run test:mcp`, `test:guardrails`, `test:injection` and `test:providers`.
+`npm test` runs the unit and integration suites together: 813 tests. No suite in this table needs an API key or contacts a model provider. Parts can be run alone with `npm run test:mcp`, `test:guardrails`, `test:injection` and `test:providers`.
 
 ## Setup
 

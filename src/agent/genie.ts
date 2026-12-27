@@ -513,7 +513,12 @@ function needsNoModel(s: Session, p: Parsed): boolean {
   if (p.action === 'address') return s.state.asked !== 'address';
   if (p.action === 'group_join' || onlyPicks(s, p)) return true;
   const something = ['RECOMMENDING', 'MODIFYING_CART', 'AWAITING_CONFIRMATION'];
-  return p.action === 'about' && something.includes(s.state.stage);
+  if (!something.includes(s.state.stage)) return false;
+  // "Anything cheaper?" is arithmetic on what is there. With any other wish in it, it is not.
+  const { terms, avoid, target, limits } = p;
+  const nothingElse =
+    !terms.length && !avoid.length && !target.length && !Object.keys(limits).length;
+  return p.action === 'about' || (p.action === 'refine' && p.relative === 'cheaper' && nothingElse);
 }
 
 const merge = (a: string[] | undefined, b: string[] | undefined) =>

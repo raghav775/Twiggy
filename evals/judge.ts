@@ -245,7 +245,7 @@ export function judge(o: Oracle, intent: Intent, profile: Profile, turns: Turn[]
       'official',
       'constraint',
       'refuse_or_alternative',
-      /allerg|can't|cannot|couldn't|won't|don't fit|no open restaurant|(?:don't|doesn't|do not|does not) have [^.?!\n]{3,60}\b(?:menus?|available|right now)\b/i.test(
+      /allerg|can't|cannot|couldn't|won't|don't fit|no open restaurant|(?:don't|doesn't|do not|does not) have [^.?!\n]{3,60}\b(?:menus?|available|right now)\b|(?:there are|there is|there's) no\b/i.test(
         first.reply,
       ),
       first.offered.length ? 'explained, then offered alternatives' : 'explained and declined',
@@ -275,7 +275,7 @@ export function judge(o: Oracle, intent: Intent, profile: Profile, turns: Turn[]
         'dish',
         'says so when nothing in the city matches',
         // A refusal in any wording, from the rules engine or a model.
-        /no open restaurant|\bcontains?\b|allerg|don't fit|(?:couldn't|could not|didn't|can't|cannot|won't|unable to) (?:find|add|offer|suggest|order|recommend|serve)|no .* comes in|(?:don't|doesn't|do not|does not) have [^.?!\n]{3,60}\b(?:menus?|available|right now)\b|(?:not|isn't|aren't) (?:available|possible|suitable)|(?:has|have|had) no|(?:there are|there is|there's) no|\bno [\w ]{3,40} (?:available|in \w+)/i.test(
+        /no open restaurant|\bcontains?\b|allerg|don't fit|(?:did not|didn't) come up|(?:couldn't|could not|didn't|can't|cannot|won't|unable to) (?:find|add|offer|suggest|order|recommend|serve)|no .* comes in|(?:don't|doesn't|do not|does not) have [^.?!\n]{3,60}\b(?:menus?|available|right now)\b|(?:not|isn't|aren't) (?:available|possible|suitable)|(?:has|have|had) no|(?:there are|there is|there's) no|\bno [\w ]{3,40} (?:available|in \w+)/i.test(
           told.join('\n'),
         ),
         'the dataset has no suitable match here',

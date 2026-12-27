@@ -432,6 +432,20 @@ describe('what the model writes', () => {
     expect(r.reply).toMatch(/^No sushi here/);
     expect(r.meta.options).toHaveLength(1);
   });
+  it('offers something that fits when an allergy rules out all that was asked for', async () => {
+    const u = await start(
+      [
+        { call: [['search_restaurants', { query: 'paneer' }]] },
+        { say: 'No paneer fits your allergy. Would you like another cuisine?' },
+        { call: [['search_restaurants', { query: 'chole' }]] },
+        { say: 'No paneer fits your allergy. Instead:\n1. Chole Masala' },
+      ],
+      { allergens: ['dairy'] },
+    );
+    const r = await u.say('paneer for two');
+    expect(JSON.stringify(u.llm.seen[2]!.at(-1))).toContain('nothing to choose');
+    expect(r.meta.options).toHaveLength(1);
+  });
   it('may stop at a question, and is sent back no more than once', async () => {
     const search: Move = { call: [['search_restaurants', { query: 'sushi' }]] };
     const asked = await start([search, { say: 'No sushi. Would you like something else?' }]);
@@ -514,6 +528,26 @@ describe('what the model writes', () => {
 });
 
 describe('turns that need no model', () => {
+  it('compares prices itself when only something cheaper is asked for', async () => {
+    const u = await start(
+      [
+        { call: [add] },
+        { say: 'Added.' },
+        { say: 'Take a smaller portion, that will be cheaper.' },
+        { say: 'Here is something with paneer.' },
+      ],
+      { diet: 'veg', budget: 1000 },
+    );
+    await u.say('add chole masala');
+    const before = (await u.cart()).items[0].unit_price;
+    const r = await u.say('Find me a cheaper alternative.');
+    expect(r.engine).toBe('rules');
+    expect((await u.cart()).items[0].unit_price).toBeLessThan(before);
+    expect(r.meta.preview).toBeTruthy();
+    expect(await u.orders()).toEqual([]);
+    // More than a comparison of prices is the model's work.
+    expect((await u.say('something cheaper with paneer, and less spicy')).engine).not.toBe('rules');
+  });
   it('answers picks, addresses and dish facts from the record', async () => {
     const u = await start([
       { call: [['search_restaurants', { query: 'chole' }]] },

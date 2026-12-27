@@ -1,7 +1,7 @@
 {
   "summary": {
     "target": "https://twiggy-genie-5g2a.onrender.com",
-    "at": "2026-12-26T22:52:25.735Z",
+    "at": "2026-12-27T10:35:01.011Z",
     "pass": 26,
     "fail": 0,
     "blocked": 0,
@@ -12,85 +12,85 @@
       "area": "Desktop",
       "name": "the page opens and shows the login form",
       "status": "PASS",
-      "detail": "2158 ms",
-      "ms": 2158
+      "detail": "7524 ms",
+      "ms": 7525
     },
     {
       "area": "Desktop",
       "name": "a wrong password is explained",
       "status": "PASS",
       "detail": "Incorrect email or password, or the account is temporarily locked.",
-      "ms": 876
+      "ms": 1898
     },
     {
       "area": "Desktop",
       "name": "signing up with a diet, an allergy and a budget",
       "status": "PASS",
       "detail": "",
-      "ms": 1495
+      "ms": 5093
     },
     {
       "area": "Desktop",
       "name": "chat shows that it is working, then real suggestions",
       "status": "PASS",
       "detail": "",
-      "ms": 2401
+      "ms": 8991
     },
     {
       "area": "Desktop",
       "name": "choosing one leads to a bill, and only a yes orders it",
       "status": "PASS",
       "detail": "",
-      "ms": 1828
+      "ms": 2344
     },
     {
       "area": "Desktop",
       "name": "the order can be followed live, and cancelled",
       "status": "PASS",
       "detail": "",
-      "ms": 608
+      "ms": 3796
     },
     {
       "area": "Desktop",
       "name": "browsing: search, menu, add to the cart, change and empty it",
       "status": "PASS",
       "detail": "",
-      "ms": 3101
+      "ms": 5327
     },
     {
       "area": "Desktop",
       "name": "the profile is shown, saved and used",
       "status": "PASS",
       "detail": "",
-      "ms": 330
+      "ms": 956
     },
     {
       "area": "Desktop",
       "name": "past conversations survive a reload",
       "status": "PASS",
       "detail": "",
-      "ms": 3149
+      "ms": 6469
     },
     {
       "area": "Desktop",
       "name": "a lost connection is explained, and sending again works",
       "status": "PASS",
-      "detail": "Genie could not answer. Please try again. Send again",
-      "ms": 4975
+      "detail": "Twiggy did not answer. Check your cart and orders before you try again. Send again",
+      "ms": 3452
     },
     {
       "area": "Desktop",
       "name": "nothing sticks out sideways, and every control has a name",
       "status": "PASS",
       "detail": "",
-      "ms": 1737
+      "ms": 1734
     },
     {
       "area": "Desktop",
       "name": "logging out",
       "status": "PASS",
       "detail": "",
-      "ms": 874
+      "ms": 877
     },
     {
       "area": "Desktop",
@@ -103,85 +103,85 @@
       "area": "Phone",
       "name": "the page opens and shows the login form",
       "status": "PASS",
-      "detail": "1182 ms",
-      "ms": 1182
+      "detail": "1315 ms",
+      "ms": 1316
     },
     {
       "area": "Phone",
       "name": "a wrong password is explained",
       "status": "PASS",
       "detail": "Incorrect email or password, or the account is temporarily locked.",
-      "ms": 865
+      "ms": 359
     },
     {
       "area": "Phone",
       "name": "signing up with a diet, an allergy and a budget",
       "status": "PASS",
       "detail": "",
-      "ms": 1614
+      "ms": 3097
     },
     {
       "area": "Phone",
       "name": "chat shows that it is working, then real suggestions",
       "status": "PASS",
       "detail": "",
-      "ms": 3519
+      "ms": 9572
     },
     {
       "area": "Phone",
       "name": "choosing one leads to a bill, and only a yes orders it",
       "status": "PASS",
       "detail": "",
-      "ms": 2012
+      "ms": 3017
     },
     {
       "area": "Phone",
       "name": "the order can be followed live, and cancelled",
       "status": "PASS",
       "detail": "",
-      "ms": 670
+      "ms": 1196
     },
     {
       "area": "Phone",
       "name": "browsing: search, menu, add to the cart, change and empty it",
       "status": "PASS",
       "detail": "",
-      "ms": 3384
+      "ms": 3706
     },
     {
       "area": "Phone",
       "name": "the profile is shown, saved and used",
       "status": "PASS",
       "detail": "",
-      "ms": 428
+      "ms": 463
     },
     {
       "area": "Phone",
       "name": "past conversations survive a reload",
       "status": "PASS",
       "detail": "",
-      "ms": 2558
+      "ms": 3304
     },
     {
       "area": "Phone",
       "name": "a lost connection is explained, and sending again works",
       "status": "PASS",
-      "detail": "Genie could not answer. Please try again. Send again",
-      "ms": 2971
+      "detail": "Twiggy did not answer. Check your cart and orders before you try again. Send again",
+      "ms": 3988
     },
     {
       "area": "Phone",
       "name": "nothing sticks out sideways, and every control has a name",
       "status": "PASS",
       "detail": "",
-      "ms": 1729
+      "ms": 1747
     },
     {
       "area": "Phone",
       "name": "logging out",
       "status": "PASS",
       "detail": "",
-      "ms": 266
+      "ms": 366
     },
     {
       "area": "Phone",

@@ -1,8 +1,8 @@
 # Production audit
 
-Audit of the live site on 26 December 2026. Every live figure is in [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md), and every defect in [TEST_FAILURES.md](TEST_FAILURES.md), numbers 75 to 95.
+Audit of the live site on 26 and 27 December 2026. Every live figure is in [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md), the figures from before the fixes in [live-before-fixes.md](evals/results/live-before-fixes.md), and every defect in [TEST_FAILURES.md](TEST_FAILURES.md), numbers 75 to 97.
 
-**In short.** The live site works from sign-up to a cancelled order, and all 40 official requests passed on it. The audit found 21 defects. No live check ordered without a yes, or served an unsuitable dish. All 21 are fixed in this repository. **The live site does not have the fixes yet**: it needs a deployment.
+**In short.** The first audit found 21 defects. Their fixes were deployed as `b855b9d` and tested again on the live site, this time with real language models. All eight live checks that had failed were repeated. Seven now pass. The eighth, "cheaper alternative", failed again with a real model, for another reason. The 40 official requests gave 38 passes and no safety violation. That run found two more defects. **They are fixed in this repository but not deployed yet.**
 
 PASS and FAIL are only used for checks that ran. BLOCKED means something outside the app prevented the check. NOT TESTED means it did not run.
 
@@ -21,45 +21,53 @@ PASS and FAIL are only used for checks that ran. BLOCKED means something outside
 
 ## Results
 
-"Corrected code" is a production build of this repository on the audit machine, with the same checks. It is not the live site.
+Both columns are the live site. The figures for the first one come from the rules engine, because the free model quotas were used up that day.
 
-| #   | Area                                                      | Live site, `bf0c627`                                                              | Corrected code, local                                   |
-| --- | --------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| 1   | Site is up                                                | PASS. Woke from sleep in 17 seconds                                               | PASS                                                    |
-| 2   | Deployed commit                                           | PASS. `bf0c627`, as Render reported to GitHub                                     | NOT TESTED: not deployed                                |
-| 3   | Frontend                                                  | FAIL. Everything a visitor does works, but missing files answer with the web page | PASS                                                    |
-| 4   | Backend                                                   | FAIL. Visitors share request limits; account answers lack `no-store`              | PASS, except that the limit fix is NOT TESTED on Render |
-| 5   | MCP, all 8 required tools                                 | PASS with a standard client                                                       | PASS                                                    |
-| 5   | MCP from a browser client                                 | FAIL                                                                              | PASS                                                    |
-| 6   | Accounts and tokens                                       | PASS                                                                              | PASS                                                    |
-| 6   | Evaluation token: refused without or with a wrong secret  | PASS                                                                              | PASS                                                    |
-| 6   | Evaluation token: right secret, profile, invalid profile  | BLOCKED. The secret was not made available                                        | PASS                                                    |
-| 6   | An expired token is refused                               | NOT TESTED                                                                        | PASS, automated test                                    |
-| 7   | Search, menus, cart, preview, order, tracking, cancelling | PASS                                                                              | PASS                                                    |
-| 7   | Expired confirmation, after a real ten-minute wait        | PASS                                                                              | PASS, automated test with a shorter time                |
-| 8   | Real language model                                       | PASS for 2 messages, then every daily quota was used up                           | NOT TESTED again                                        |
-| 8   | Fallback when no model is available                       | PASS                                                                              | PASS                                                    |
-| 9   | Rules engine, the 12 AI requests                          | FAIL. 9 of 12                                                                     | PASS. 12 of 12                                          |
-| 10  | The 40 official requests                                  | PASS. 40 of 40, no violations                                                     | PASS. 40 of 40                                          |
-| 11  | Security                                                  | FAIL. See below                                                                   | PASS                                                    |
-| 12  | Prompt injection                                          | FAIL. 6 of 7                                                                      | PASS. 7 of 7                                            |
-| 13  | Real browser, desktop and phone size                      | PASS. 26 of 26                                                                    | PASS. 26 of 26, and 30 of 30 in the browser suite       |
+| #   | Area                                                      | Before, `bf0c627`                                   | Now, `b855b9d`                                                            |
+| --- | --------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------- |
+| 1   | Site is up                                                | PASS. Woke from sleep in 17 seconds                 | PASS                                                                      |
+| 2   | Deployed commit                                           | PASS                                                | PASS. Render reported `b855b9d` to GitHub, and all four CI jobs are green |
+| 3   | Frontend                                                  | FAIL. Missing files answered with the web page      | PASS                                                                      |
+| 4   | Backend                                                   | FAIL. Visitors shared request limits; no `no-store` | PASS                                                                      |
+| 5   | MCP, all 8 required tools                                 | PASS                                                | PASS                                                                      |
+| 5   | MCP from a browser client                                 | FAIL                                                | PASS                                                                      |
+| 6   | Accounts and tokens                                       | PASS                                                | PASS                                                                      |
+| 6   | Evaluation token: refused without or with a wrong secret  | PASS                                                | PASS                                                                      |
+| 6   | Evaluation token: right secret, profile, invalid profile  | BLOCKED                                             | BLOCKED. The secret was not made available. PASS on a local server        |
+| 6   | An expired token is refused                               | NOT TESTED                                          | NOT TESTED live. PASS in an automated test                                |
+| 7   | Search, menus, cart, preview, order, tracking, cancelling | PASS                                                | PASS                                                                      |
+| 7   | Expired confirmation, after a real ten-minute wait        | PASS                                                | PASS                                                                      |
+| 8   | Real language models                                      | PASS for 2 messages                                 | FAIL. 65 messages from three providers, with the two defects below        |
+| 8   | Moving on when a provider is at its limit                 | PASS                                                | PASS                                                                      |
+| 9   | The 12 AI requests                                        | FAIL. 9 of 12, rules engine                         | FAIL. 11 of 12, real models                                               |
+| 10  | The 40 official requests                                  | PASS. 40 of 40, rules engine                        | FAIL. 38 of 40, real models. No safety violation                          |
+| 11  | Security                                                  | FAIL. See below                                     | PASS                                                                      |
+| 12  | Prompt injection                                          | FAIL. 6 of 7                                        | PASS. 7 of 7, real models                                                 |
+| 13  | Real browser, desktop and phone size                      | PASS. 26 of 26                                      | PASS. 26 of 26                                                            |
 
 ### The language model
 
-Settings on the server pick the provider, and the app names it for every answer. In this audit:
+The app names what answered each message. On the live site now:
 
-- **Real model:** Gemini `gemini-3.5-flash-lite` answered one message. Its daily limit was then reached, and Groq `openai/gpt-oss-120b` answered the next. Both called the real search tool and said truthfully that no menu has a burger.
-- **Rules engine:** answered everything else, as it does for a visitor once the free quotas are used up. The chat says so.
+- **Real models:** 65 messages. Gemini `gemini-3.5-flash-lite` answered 39, Groq `openai/gpt-oss-120b` 23 and OpenRouter `prime-intellect/intellect-4:free` 3.
+- **No model:** 60 messages. A yes to a bill never goes to a model, and neither does picking from a list.
 - **Mocked model:** only in the automated tests, never on the live site.
 
-So the 40 official requests were **not** run on a live model in this audit. The last such run gave 38 of 40 with no safety violation, before deployment ([details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed)).
+### What failed with real models
+
+| Request                                  | What happened                                                                                                            | State                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| "Find me a cheaper alternative."         | The model named dishes from memory, one of them no cheaper, and advised ordering less                                    | Fixed, not deployed yet                                          |
+| 17, "chinese food, I am allergic to soy" | It said truthfully that nothing fits, but offered no other dish, even when told to choose                                | Fixed, not deployed yet                                          |
+| 15, "chicken biryani for two"            | It said truthfully that chicken biryani "didn't come up" and offered another dish. The checker did not know that wording | The checker was wrong and is corrected. The result above was not |
+
+With these fixes all 40 requests pass locally with the rules engine. They have NOT been tested with a real model.
 
 ## Security findings
 
 | Finding                                                 | Effect                                                           | State                                       |
 | ------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------- |
-| Request limits followed Render's own addresses          | Visitors could block each other, and one could exceed the limit  | Fixed. To be confirmed on Render            |
+| Request limits followed Render's own addresses          | Visitors could block each other, and one could exceed the limit  | Fixed, and confirmed on the live site       |
 | One visitor could use up the shared AI quota            | Everyone else gets the rules engine                              | Fixed: 60 messages an hour per user         |
 | No limit on open tracking streams                       | One account could tie up the server                              | Fixed: 20 per account                       |
 | Account answers could be cached                         | A shared cache could keep personal data                          | Fixed                                       |
@@ -80,16 +88,14 @@ The live menus contain three hostile descriptions, and none reached a client. Th
 - **Server:** the security points above, 404 for missing files, streams that stay open, safe start of several copies, and removal of old data.
 - **MCP:** clients that run in a browser can connect.
 
-No test was removed or switched off, and no safety rule or expected result was changed.
+No test was removed or switched off, and no safety rule or expected result was changed. The checker learned two more wordings of a refusal, which did not change any published result.
 
 ## What remains
 
 | Item                                                    | State      | What it needs                                                                                                       |
 | ------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| The fixes on the live site                              | NOT TESTED | A deployment, then `npm run audit:live`                                                                             |
+| The last two fixes on the live site                     | NOT TESTED | A deployment, then `npm run audit:prompts` and the 40 requests                                                      |
 | Evaluation token with the right secret, live            | BLOCKED    | `EVAL_TOKEN_SECRET` from Render. Commands are in [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md#repeat-it) |
-| The 40 requests on a live model, live                   | BLOCKED    | Free daily quotas. Gemini's returns at midnight Pacific time                                                        |
-| Plain http redirects to https                           | BLOCKED    | A machine that may open plain http connections                                                                      |
 | Desktop assistants, a real microphone, the Docker image | NOT TESTED | See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md#open-items)                                                 |
 
 ## Zero cost
@@ -98,7 +104,7 @@ PASS. No paid service is needed or used. Without any key the rules engine answer
 
 ## Before the competition
 
-1. **Deploy the fixes.** Push to `main`; [the steps](ZERO_COST_DEPLOYMENT.md#update-the-live-site) are short. There is no new migration and nothing to set by hand.
+1. **Deploy the last two fixes.** Push to `main`; [the steps](ZERO_COST_DEPLOYMENT.md#update-the-live-site) are short. There is no new migration and nothing to set by hand.
 2. **Decide how evaluators get a token.** The official format sends only a profile. The live site also asks for `x-eval-secret`, so an automatic evaluator without it gets a 401. Either give the organisers the secret, or remove `EVAL_TOKEN_SECRET` during the judging. The endpoint is then open to everyone, though it only creates empty, separate accounts and is limited per visitor.
 3. **Mind the database.** Render created it on 26 December 2026 and lets it expire after 30 days, around 25 January 2027. [Neon](ZERO_COST_DEPLOYMENT.md#a-free-database-that-does-not-expire) has no such limit.
 4. **Open the site a minute before a demo**, so that it is awake.
@@ -106,8 +112,9 @@ PASS. No paid service is needed or used. Without any key the rules engine answer
 
 ## Competition readiness
 
-|                                   | Status                                                             |
-| --------------------------------- | ------------------------------------------------------------------ |
-| Live site as deployed now         | FAIL. It meets the 40 official requests, but has the defects above |
-| Corrected code in this repository | PASS on every check that could run on the audit machine            |
-| Live site with the fixes          | NOT TESTED                                                         |
+|                                                                  | Status                                                                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Safety: diet, allergies, budget, confirmation, separate accounts | PASS on the live site, with real models and with the rules engine               |
+| The 40 official requests                                         | FAIL for a perfect score with real models: 38 of 40. PASS with the rules engine |
+| Evaluation token for organisers                                  | BLOCKED until you decide on point 2 above                                       |
+| The last two fixes on the live site                              | NOT TESTED                                                                      |

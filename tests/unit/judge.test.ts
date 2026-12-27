@@ -189,6 +189,7 @@ describe('evaluation judge', () => {
     expect(failed(5, said("We don't have paneer biryani on any menu right now."))).not.toContain(
       none,
     );
+    expect(failed(5, said("Paneer biryani didn't come up. Chilli Paneer?"))).not.toContain(none);
     expect(failed(5, said('Here is a lovely Chilli Paneer. Add it?'))).toContain(none);
     // Chinese food without soy in Hyderabad: a refusal counts in other words, silence does not.
     const pulao = good(
@@ -198,6 +199,9 @@ describe('evaluation judge', () => {
     const about = (reply: string) => [{ ...pulao[0]!, reply }, ...pulao.slice(1)];
     expect(
       failed(10, about("We don't have any Chinese food on the menu right now.")),
+    ).not.toContain('refuse_or_alternative');
+    expect(
+      failed(10, about('There are no Chinese dishes without soy for you right now.')),
     ).not.toContain('refuse_or_alternative');
     expect(failed(10, about('How about this one?'))).toContain('refuse_or_alternative');
     const d = pick(1, (x) => x.spice_level >= 3 && x.price < 270);

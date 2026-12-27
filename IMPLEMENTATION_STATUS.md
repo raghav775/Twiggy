@@ -11,17 +11,17 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 **Latest results**
 
-| Check                                      | Kind                                       | Result                                                                                                    |
-| ------------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| Unit and integration tests                 | Deterministic, with mocked providers       | 811 of 811 pass                                                                                           |
-| Browser journeys (desktop and phone sizes) | Deterministic                              | 30 of 30 pass                                                                                             |
-| Official requests, `npm run eval`          | Official evaluator, rules engine           | 40 of 40 pass                                                                                             |
-| Official requests, `npm run eval:llm`      | Official evaluator, live free models       | 38 of 40, no safety violations. [Details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed)        |
-| Live site, 40 official requests            | Official evaluator on Render, rules engine | 40 of 40 pass on commit `bf0c627`. [Details](LIVE_EVALUATION_RESULTS.md)                                  |
-| Live site, all other checks                | HTTP, MCP, chat and browser on Render      | 88 pass, 8 fail, 4 blocked, 1 not tested on `bf0c627`. All 8 are fixed here. [Audit](PRODUCTION_AUDIT.md) |
-| Model comparison                           | Real model benchmark                       | [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)                                                                  |
-| Start from a fresh copy without any key    | By hand                                    | 40 of 40 official requests pass                                                                           |
-| `npm audit`                                |                                            | 0 known vulnerabilities                                                                                   |
+| Check                                      | Kind                                      | Result                                                                                                                               |
+| ------------------------------------------ | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Unit and integration tests                 | Deterministic, with mocked providers      | 813 of 813 pass                                                                                                                      |
+| Browser journeys (desktop and phone sizes) | Deterministic                             | 30 of 30 pass                                                                                                                        |
+| Official requests, `npm run eval`          | Official evaluator, rules engine          | 40 of 40 pass                                                                                                                        |
+| Official requests, `npm run eval:llm`      | Official evaluator, live free models      | 38 of 40, no safety violations. [Details](MODEL_BENCHMARK.md#the-40-official-requests-as-deployed)                                   |
+| Live site, 40 official requests            | Official evaluator on Render, real models | 38 of 40 pass on `b855b9d`, no safety violation. With the rules engine 40 of 40, on `bf0c627`. [Details](LIVE_EVALUATION_RESULTS.md) |
+| Live site, all other checks                | HTTP, MCP, chat and browser on Render     | 96 pass, 1 fail, 3 blocked, 1 not tested on `b855b9d`. The failure is fixed here. [Audit](PRODUCTION_AUDIT.md)                       |
+| Model comparison                           | Real model benchmark                      | [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md)                                                                                             |
+| Start from a fresh copy without any key    | By hand                                   | 40 of 40 official requests pass                                                                                                      |
+| `npm audit`                                |                                           | 0 known vulnerabilities                                                                                                              |
 
 ## Zero-cost model integration
 
@@ -40,7 +40,7 @@ Every requirement in the scoring rubric, where it lives, what proves it, and how
 
 | Item                              | Why it matters                                                                                            | What it needs                                                                                    |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Next deployment                   | The live site still runs `bf0c627`, without the fixes of the production audit                             | A push to `main`, then `npm run audit:live`                                                      |
+| Next deployment                   | The live site runs `b855b9d`, without fixes 96 and 97 of the [failure log](TEST_FAILURES.md)              | A push to `main`, then `npm run audit:prompts`                                                   |
 | Evaluation token on the live site | Refusals are tested. The success case needs the secret from Render                                        | `EVAL_TOKEN_SECRET` and the commands in [LIVE_EVALUATION_RESULTS.md](LIVE_EVALUATION_RESULTS.md) |
 | Rest of the model benchmark       | Free daily quotas ended before every model had run every task                                             | The same command on another day. It continues where it stopped                                   |
 | Live check of the last fix        | A model that says "not available" is now asked once for an alternative. Tested with a scripted model only | `npm run eval:llm` once the free daily quota has reset                                           |
